@@ -12,7 +12,7 @@ export default function AgentError({
   error: Error & { digest?: string };
   reset: () => void;
 }) {
-  const { t } = useLanguage();
+  const { t, href } = useLanguage();
 
   useEffect(() => {
     console.error("Agent error:", error);
@@ -39,7 +39,7 @@ export default function AgentError({
             {t("agentError.retry")}
           </button>
           <Link
-            href="/"
+            href={href("/")}
             className="inline-flex items-center gap-2 rounded-xl border border-surface-border px-5 py-2.5 text-sm font-medium text-text-secondary transition-colors hover:text-text-primary hover:border-accent/30"
           >
             <Home className="h-4 w-4" />

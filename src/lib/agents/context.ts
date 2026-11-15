@@ -62,7 +62,7 @@ export function createContext(init: {
 }): AppContext {
   return {
     resume: init.resume ?? emptyResume(),
-    locale: init.locale ?? 'ko',
+    locale: init.locale ?? 'en',
     signal: init.signal,
     resumeTouched: false,
     emitted: { ats: null, jobs: null, match: null },

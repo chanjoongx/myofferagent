@@ -42,7 +42,30 @@ curl -sS -D - -o /dev/null https://myofferagent.com/ | grep -i strict-transport
 # 새 빌드의 헤더/경로가 보이면 라이브. 안 보이면 이전 버전이 계속 서빙 중일 수 있음.
 ```
 
-**마지막 스냅샷 (2026-07-21):** 감사 + 수리에 이어 제품 개선 라운드 반영:
+**마지막 스냅샷 (2026-11-15):** 공개 AI 사용을 임시로 막고 첫 화면과 파이프라인을 고도화했다
+(운영자 개인 키로 과금되는 비용을 누가 부담할지 정하기 전까지 닫아 두기로 한 결정).
+- **AI 사용 스위치** `AGENT_ACCESS`(`src/lib/access.ts`): 기본 closed(503 `AGENT_CLOSED`),
+  invite(`x-invite-code` == `AGENT_INVITE_CODE`, 공백 없는 ASCII 12자 이상), open. `GET /api/agent` 가
+  상태를 돌려주고 채팅 입력창 · 보내기 · 첨부 · 다시 시도 버튼이 잠긴다(`AccessNotice`).
+  **배포하면 시크릿을 넣기 전까지 AI 가 닫힌 채로 나간다.**
+- **모델 공급자 전환** `LLM_PROVIDER=openai|meta`(`llm-config.ts` · `runner.ts`). Meta 는 OpenAI 호환
+  (`https://api.meta.ai/v1`, muse-spark-1.3). 실측과 기본 추론 강도는 TECHNICAL.md §3.
+- **랜딩 개편**: 스크롤형 다크 랜딩(`components/landing/`). 히어로는 코드로 그린 카드
+  (`ResumeMorph`, 빈 이력서 → 채워진 이력서 → 오퍼 레터를 되풀이). 영상 3편(Runway Kling 4, CTA ·
+  에이전트 둘) · 그림(Meta Muse Image). 출처 · 프롬프트 · ffmpeg 명령은 `scripts/media/README.md`.
+- **언어 주소 · 브랜드 (2026-11-16)**: 기본 영어(`/` · `/agent`), 한국어는 `/ko` · `/ko/agent`
+  (`lib/locale-path.ts`, `app/ko/*` 는 영어 페이지를 다시 내보냄). 언어는 localStorage 에 두지 않는다.
+  내부 링크는 `useLanguage().href()`. 로고는 번개에서 이력서 + 초록 체크로 바꿨다
+  (`components/ui/BrandMark.tsx`, 파비콘 · apple-icon · OG 이미지가 같은 그림).
+- 검증: 유닛 **356** · browser **16** · a11y **21** (workerd, 2026-11-16). checkmarks **7** · e2e **33**
+  은 2026-07-21 값(모델 호출이라 이번에 안 돌림). 두 하네스는 AI 가 닫혀 있으면 막힘 1건만
+  보고 건너뛴다(`scripts/verify/access.mjs`).
+- 같은 날 전체 검토(서버 · 랜딩 두 갈래 리뷰) 반영: 초대 코드는 공백 없는 ASCII 만, 에이전트 정의에서 `model` 을
+  빼 Runner 가 공급자 모델을 정함(`definitions.test.ts`), 빌드 검사가 구워진 `AGENT_ACCESS` 도 막음, 히어로
+  카드는 숨은 탭에서 진행 막대와 함께 멈춤.
+- 다시 열기 전에 볼 것: 전체 하루 상한(D1 · Durable Object), Turnstile, BYOK 나 유료화(TECHNICAL.md §14).
+
+**이전 스냅샷 (2026-07-21):** 감사 + 수리에 이어 제품 개선 라운드 반영:
 랜딩 한 화면 리디자인, 전 에이전트 날짜 그라운딩(dateRule) + Job Scout 신선도
 규칙 + postedDate 파이프라인, PDF 추출 줄바꿈 보존, Triage→Match/Writer·
 Analyzer→Match 핸드오프 확장, Scout에 get_resume.
@@ -72,8 +95,13 @@ git push origin main
 
 - 정상 소요 **2~4분**. `wrangler deploy` 로그의 **"No targets deployed"는 정상**이다
   (workers.dev 비활성화 + 커스텀 도메인은 별도 반영). HSTS 등 새 마커로 라이브 확인.
-- **런타임 시크릿**: `OPENAI_API_KEY`는 Worker 시크릿에만 산다
-  (`npx wrangler secret put OPENAI_API_KEY`). 빌드 환경변수에는 절대 두지 않는다.
+- **런타임 시크릿**: 키와 설정은 Worker 시크릿에만 산다(`npx wrangler secret put <이름>`).
+  빌드 환경변수에는 절대 두지 않는다. 바꾸면 재배포 없이 다음 요청부터 적용된다.
+  - `AGENT_ACCESS` (closed 기본 · invite · open) · `AGENT_INVITE_CODE` (invite 일 때, 공백 없는 ASCII 12자 이상)
+  - `LLM_PROVIDER` (openai 기본 · meta) · `OPENAI_API_KEY` / `META_API_KEY`
+  - 선택: `LLM_MODEL_STANDARD` · `LLM_MODEL_FAST` · `LLM_REASONING_EFFORT`
+  - 로컬(`.env.local`)에는 검증용으로 `AGENT_ACCESS=open` 을 둔다. `cf-build.mjs` 가 빌드 동안
+    `.env*` 를 치우므로 프로덕션에 구워지지 않는다.
 - **바인딩**(`wrangler.toml`): `RATE_LIMITER`(20/60s) · `ASSETS` · `[observability]`(Workers Logs)
   · `workers_dev=false` · `preview_urls=false`.
 - **빌드 실패는 프로덕션에 흔적이 없다.** 이전 버전이 조용히 계속 서빙된다.
@@ -87,18 +115,18 @@ git push origin main
 ### 푸시 전 필수 게이트 (순서대로)
 
 ```bash
-npm run check          # typecheck + vitest 334 + next build (webpack). workerd는 검증 못 함
+npm run check          # typecheck + vitest 356 + next build (webpack). workerd는 검증 못 함
 npm run cf:preview     # 실제 workerd, http://localhost:8787 (다른 터미널에서 유지)
-npm run verify:local   # 하네스 4종: browser 16 / a11y 21 / checkmarks 7 / e2e 33
+npm run verify:local   # 하네스 4종: browser 16 / a11y 21 / checkmarks 7 / e2e 33 (.env.local 에 AGENT_ACCESS=open 필요)
 # 의존성을 바꿨다면:
 npx npm@10.9.2 ci --dry-run    # CF의 npm ci가 받아들이는지 (아래 의존성 규칙)
 git push origin main   # 게이트 통과 후 1회
-npm run verify:prod    # 배포 후 프로덕션 a11y + e2e (실과금, 최종 1회)
+npm run verify:prod    # 배포 후 프로덕션 a11y + e2e (실과금, 최종 1회. AI 가 닫혀 있으면 e2e 는 막힘 1건만 보고 끝)
 ```
 
 ## 절대 규칙
 
-### 비용 (개인 OpenAI 키, 실제 과금)
+### 비용 (운영자 개인 키, 실제 과금: OpenAI 또는 Meta)
 - `e2e.mjs`·`verify-checkmarks.mjs`·`check:models`는 실제 모델을 호출한다.
   **로컬 workerd에서 먼저** 통과시키고, 프로덕션 풀 E2E는 배포 후 최종 1회만.
 - 하네스 디버깅은 단일 시나리오로: `node scripts/verify/e2e.mjs <url> analyzer`.
@@ -123,6 +151,13 @@ npm run verify:prod    # 배포 후 프로덕션 a11y + e2e (실과금, 최종 1
 - App Router는 `hydrateRoot(document)`라 전역 키 핸들러는 `e.target` 검사로 분기
   (stopPropagation으로는 같은 document의 React 리스너를 못 막는다).
 - 색 대비 측정은 문자열 파싱이 아니라 1×1 canvas에 칠해 sRGB 픽셀을 읽는다.
+- Node 24.13(Windows)에서 fetch 를 쓴 스크립트가 `process.exit()` 하면 libuv 단언
+  (`UV_HANDLE_CLOSING`)으로 죽고 종료 코드 127 이 된다. 하네스는 `process.exitCode` 를 쓴다.
+- `npx next start` 를 멈춰도 **node 자식이 포트를 잡은 채 옛 빌드를 계속 내준다**(새 빌드 뒤
+  CSS · JS 가 404 · text/plain 으로 깨져 보임). `Get-NetTCPConnection -LocalPort <포트>` 로
+  주인을 찾아 정리한다.
+- 랜딩의 IntersectionObserver 연출은 `next dev` 에서 CSP `unsafe-eval` 위반으로 하이드레이션이
+  안 돼 멈춰 보인다. 화면 확인은 `next build` 뒤 `next start` 나 `cf:preview` 로 한다.
 
 ## 이어서 작업할 때 (처음 5분)
 1. 위 **현재 상태**의 명령으로 시작점과 라이브 버전을 확인한다.

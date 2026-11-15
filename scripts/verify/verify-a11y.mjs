@@ -37,7 +37,7 @@ const browser = await chromium.launch();
 /* ════════ 1. 뷰포트 메타 — 줌 차단 해제 ════════ */
 {
   const page = await browser.newPage({ locale: 'ko-KR' });
-  await page.goto(`${BASE}/agent`, { waitUntil: 'domcontentloaded' });
+  await page.goto(`${BASE}/ko/agent`, { waitUntil: 'domcontentloaded' });
   const vp = await page.getAttribute('meta[name="viewport"]', 'content');
   check(
     '핀치 줌 허용 (user-scalable=no / maximum-scale 없음)',
@@ -56,9 +56,8 @@ const browser = await chromium.launch();
   await page.route('**/_next/static/**/*.js', (r) => r.abort());
   await page.addInitScript(() => {
     localStorage.setItem('theme', 'light');
-    localStorage.setItem('locale', 'en');
   });
-  await page.goto(`${BASE}/agent`, { waitUntil: 'domcontentloaded' });
+  await page.goto(`${BASE}/ko/agent`, { waitUntil: 'domcontentloaded' });
   const state = await page.evaluate(() => ({
     cls: document.documentElement.className,
     scheme: document.documentElement.style.colorScheme,
@@ -69,7 +68,8 @@ const browser = await chromium.launch();
     state.cls.includes('light') && !state.cls.includes('dark'),
     `class="${state.cls}" colorScheme=${state.scheme}`,
   );
-  check('JS 번들 없이도 언어 적용', state.lang === 'en', `lang=${state.lang}`);
+  // 서버 HTML 은 루트 레이아웃 하나라 lang="en" 입니다. /ko 주소를 보고 ko 로 바꾸는 것은 인라인 스크립트뿐입니다
+  check('JS 번들 없이도 주소의 언어 적용 (/ko → lang=ko)', state.lang === 'ko', `lang=${state.lang}`);
   await page.close();
 }
 
@@ -82,7 +82,7 @@ const browser = await chromium.launch();
   });
   page.on('pageerror', (e) => errs.push(String(e)));
   await page.addInitScript(() => localStorage.setItem('theme', 'light'));
-  await page.goto(`${BASE}/agent`, { waitUntil: 'networkidle' });
+  await page.goto(`${BASE}/ko/agent`, { waitUntil: 'networkidle' });
   await page.waitForTimeout(1500);
   const hydration = errs.filter((e) =>
     /hydrat|did not match|Text content does not match|server rendered HTML/i.test(e),
@@ -97,7 +97,7 @@ const browser = await chromium.launch();
 /* ════════ 4. placeholder 대비 ════════ */
 {
   const page = await browser.newPage({ locale: 'ko-KR', viewport: { width: 1280, height: 900 } });
-  await page.goto(`${BASE}/agent`, { waitUntil: 'networkidle' });
+  await page.goto(`${BASE}/ko/agent`, { waitUntil: 'networkidle' });
   await page.waitForTimeout(800);
 
   for (const theme of ['dark', 'light']) {
@@ -151,7 +151,7 @@ const browser = await chromium.launch();
 /* ════════ 5. 데스크톱: 모달이 아니어야 함 + 레이아웃 ════════ */
 {
   const page = await browser.newPage({ locale: 'ko-KR', viewport: { width: 1280, height: 900 } });
-  await page.goto(`${BASE}/agent`, { waitUntil: 'networkidle' });
+  await page.goto(`${BASE}/ko/agent`, { waitUntil: 'networkidle' });
   await page.waitForTimeout(800);
 
   const aside = page.locator('aside[aria-label="이력서"]');
@@ -182,7 +182,7 @@ const browser = await chromium.launch();
 /* ════════ 6. 모바일: 진짜 모달 ════════ */
 {
   const page = await browser.newPage({ locale: 'ko-KR', viewport: { width: 390, height: 844 } });
-  await page.goto(`${BASE}/agent`, { waitUntil: 'networkidle' });
+  await page.goto(`${BASE}/ko/agent`, { waitUntil: 'networkidle' });
   await page.waitForTimeout(800);
 
   const toggle = page.locator('button[aria-label="이력서 보기"]');

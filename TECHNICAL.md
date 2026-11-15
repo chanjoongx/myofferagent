@@ -53,13 +53,16 @@ document and hand off to each other inside a single chat.
 
 ```
 Browser (React 19, localStorage resume)
+  ├─ GET  /api/agent  -> { access: closed | invite | open }   no model call; the UI locks input when AI is off
   └─ POST /api/agent  (JSON in, SSE out)
        ├─ checkRateLimit()          Cloudflare rate limiting binding, 20 req/60s per IP
+       ├─ checkAgentAccess()        AGENT_ACCESS gate, before the body is read (503 AGENT_CLOSED / 403 INVITE_REQUIRED)
        ├─ byte-accurate body cap    1 MB measured on the received bytes
        ├─ message validation       max 50 messages, 12k chars each
        ├─ coerceResume()            client-held resumeDoc -> canonical document
        ├─ routeIntent()             first-turn regex pre-routing, else keep active agent
-       └─ run(agent, items, { stream, maxTurns: 20, signal, previousResponseId? })
+       └─ getRunner().run(agent, items, { stream, maxTurns: 20, signal, previousResponseId? })
+            (Runner bound to the configured provider, see Tech Stack)
             └─ SSE events: agent | tool_start | tool_end | delta | resume | done | error
 ```
 
@@ -71,7 +74,8 @@ Browser (React 19, localStorage resume)
 2. The server never stores anything. It reconstructs execution context per request:
    `createContext({ resume, locale, signal })`.
 3. If `lastResponseId` is present, only the newest user message is sent to the model;
-   prior context lives server-side at OpenAI under that response chain. Otherwise the
+   prior context lives server-side at the model provider under that response chain
+   (OpenAI, or Meta's OpenAI-compatible Responses API). Otherwise the
    full role-preserving history is sent.
 4. `resumeText` is wrapped with `fence('RESUME_TEXT', ...)` before joining the prompt.
 5. The run streams. Client aborts (stop button, tab close) propagate through an
@@ -110,14 +114,36 @@ Application Writer back to Job Scout). Cycles are fine; `maxTurns: 20` bounds an
 | DOCX | `docx` 9.x | dynamic import, only loaded on DOCX export |
 | Markdown render | `react-markdown` + `remark-gfm` | raw HTML stays escaped, images never rendered |
 | Hosting | Cloudflare Workers | `@opennextjs/cloudflare` 1.20 + wrangler 4 |
-| Tests | vitest (334 unit tests) + 4 Playwright/live harnesses | see [Verification](#12-verification) |
+| Tests | vitest (356 unit tests) + 4 Playwright/live harnesses | see [Verification](#12-verification) |
 
-Models (`src/lib/agents/model-config.ts`):
+Model provider (`src/lib/agents/llm-config.ts`, read from the environment on every
+call). Both providers speak the OpenAI API, so only the base URL, key, and model names
+change. `runner.ts` builds one Agents SDK `Runner` per configuration
+(`OpenAIProvider` with that base URL, Responses API, tracing off), and the tools'
+direct Chat Completions calls (`openai-client.ts`) read the same configuration.
+Agent definitions carry no `model`. The SDK prefers an agent's own model over the
+Runner's (`selectModel` in agents-core), so a model written into a definition would be
+fixed when the module loads; `definitions.test.ts` guards this.
 
-| Key | Default | Used for | Override |
-|:----|:--------|:---------|:---------|
-| `standard` | `gpt-5.5` | agent reasoning, ATS judging, resume import, bullet rewriting | `OPENAI_MODEL_STANDARD` |
-| `fast` | `gpt-5.4-mini` | currently unused; kept as a documented cost lever | `OPENAI_MODEL_FAST` |
+| `LLM_PROVIDER` | Base URL | Key | `standard` | `fast` | Reasoning effort |
+|:---------------|:---------|:----|:-----------|:-------|:-----------------|
+| `openai` (default) | `https://api.openai.com/v1` | `OPENAI_API_KEY` | `gpt-5.5` | `gpt-5.4-mini` | provider default |
+| `meta` | `https://api.meta.ai/v1` | `META_API_KEY` | `muse-spark-1.3` | `muse-spark-1.3` | agent loop `low`, tool calls `minimal` |
+
+`standard` serves agent reasoning, ATS judging, resume import, and bullet rewriting;
+`fast` is unused and kept as a cost lever. Overrides: `LLM_MODEL_STANDARD`,
+`LLM_MODEL_FAST` (the older `OPENAI_MODEL_*` names still work for OpenAI), and
+`LLM_REASONING_EFFORT` for the agent loop. `model-config.ts` exposes the active names
+as `MODEL_CONFIG.standard` / `.fast` getters.
+
+Meta compatibility was measured on 2026-11-15 with `muse-spark-1.3`: streaming, strict
+Zod function tools, handoffs, `webSearchTool()`, and `previousResponseId` chains all
+work unchanged through the SDK. Two differences shaped the defaults: at default
+reasoning a raw Chat Completions call spent its whole `max_completion_tokens` on
+reasoning and returned `content: null, finish_reason: "length"` (`minimal` fixes it;
+`none` is a 400), and the agent loop spent about 770 output tokens on a short answer
+at default effort (58 at `minimal`), hence `low`. Hosted web search also ran 4
+searches in one response despite the prompt's limit of 3.
 
 Model changes must be validated with `npm run check:models` (makes real billed calls).
 
@@ -197,7 +223,7 @@ Request body:
   resumeDoc?: ResumeDocument; // canonical document, round-trips every turn
   lastResponseId?: string;    // OpenAI response chain
   activeAgentName?: string;
-  language?: 'ko' | 'en';
+  language?: 'ko' | 'en';  // defaults to 'en'
 }
 ```
 
@@ -214,6 +240,30 @@ Response: `text/event-stream`. Every frame is `data: <JSON>\n\n` with one of:
 
 `AgentResponse.structuredData` is an array because one run can emit several artifacts
 (job results and a match analysis in the same run after a handoff).
+
+Optional header `x-invite-code`: required when the server runs in invite mode (below).
+
+### `GET /api/agent`
+
+Returns `{ "access": "closed" | "invite" | "open" }` with `Cache-Control: no-store`.
+It makes no model call. The landing badge and the chat input read it.
+
+### Access gate (`src/lib/access.ts`)
+
+`AGENT_ACCESS` decides who may run the agents. Model calls bill the operator's key, so
+the default is **closed**: only the exact values `open` and `invite` open anything, and
+a missing or mistyped value stays closed.
+
+| `AGENT_ACCESS` | `POST /api/agent` |
+|:---------------|:------------------|
+| `closed` (default) | `503`, `error` event `AGENT_CLOSED` |
+| `invite` | allowed when `x-invite-code` equals `AGENT_INVITE_CODE` (constant-time compare); otherwise `403 INVITE_REQUIRED`. A configured code shorter than 12 characters, or with anything other than printable ASCII (no spaces), counts as unset, so every request is refused. Browsers cannot send other characters in a header, so the app checks the same shape before storing a code |
+| `open` | no gate (the limits below still apply) |
+
+The gate runs right after the rate limiter and before the body is read, so a refused
+request never reaches a model. The client turns both codes into a localized notice;
+resume editing and export keep working because they never call the API. Changing the
+secret takes effect on the next request, with no redeploy.
 
 ### Server limits (all enforced in code, `route.ts`)
 
@@ -313,8 +363,14 @@ one response; its job is to stop search loops that span turns.
 
 `callText` / `callJson`: 45s timeout per attempt (`AbortSignal.any` with the caller's
 signal), up to 2 retries on 429/5xx honoring `Retry-After` with jitter, allowlisted
-parameter self-repair (`temperature`, `max_completion_tokens`, `response_format` only),
-and one schema-repair retry where the Zod issues are appended to the prompt.
+parameter self-repair (`temperature`, `max_completion_tokens`, `response_format`,
+`reasoning_effort` only), and one schema-repair retry where the Zod issues are appended
+to the prompt.
+
+The endpoint (`${baseURL}/chat/completions`) and key come from `getLlmConfig()` on
+every call. When the provider sets a raw reasoning effort (Meta: `minimal`) it is sent
+as `reasoning_effort`. An empty reply that ended on `finish_reason: "length"` throws
+at once instead of retrying, because the same budget would fail the same way.
 
 ---
 
@@ -364,6 +420,44 @@ agents, the ATS scorer, the editor panel, and every exporter.
   slicing off the failed exchange.
 - Stop aborts the fetch; the server's `ReadableStream.cancel` aborts the run and the
   tools' OpenAI calls. Stop and stream errors clear `lastResponseId` (see 4.3).
+- On mount it reads `GET /api/agent`. When AI is closed, or in invite mode without a
+  stored code, the textarea and the send and attach buttons are disabled and
+  `AccessNotice` explains why; invite mode adds a code field. The code is kept in
+  localStorage (`moa-invite-code`), sent as `x-invite-code`, and cleared when the
+  server rejects it.
+
+### Landing page (`src/app/page.tsx`, `src/components/landing/`)
+
+A scroll page modeled on two references: plus-ex.com (full-bleed video, large outline
+type, marquee, fixed section counter) and jigjoy.ai (tight display type, step cards,
+a product window). Sections in order: hero, marquee, how it works, agents reel,
+scripted demo window (captioned as an example), open source, final CTA.
+
+- It stays dark whatever the app theme is: `.landing` in `globals.css` re-declares the
+  color tokens, so Tailwind utilities follow without `light:` variants. The same rule
+  sets `word-break: keep-all`, because Korean otherwise breaks inside words.
+- The hero's right column is `ResumeMorph`, drawn in code rather than video so the
+  resume text stays sharp and each step can be timed. A blank sheet fills in line by
+  line, gets an ATS score, flips over into an offer letter, gets a seal, fades, and
+  starts again (about 11.6 s per loop). Type sizes use `cqw`, so the card scales as a
+  whole on phones. It pauses off screen and in hidden tabs, and under
+  `prefers-reduced-motion` it holds the finished resume. The person and company on the
+  card are made up. Styles are the `.morph-*` rules in `globals.css`.
+- `AmbientVideo` shows the poster first and plays only while on screen; it never plays
+  under `prefers-reduced-motion` and does not use the `autoPlay` attribute (playback
+  starting before hydration would move for reduced-motion users too). Phones get
+  the 720p CTA file through `<source media>`; the agent clips sit in a
+  desktop-only sticky panel, so phones load the stills only.
+- The agents reel and the section counter use `useCenterIndex` (an
+  IntersectionObserver on the element nearest the viewport center). The counter hides
+  while the footer is visible.
+- The hero badge reflects `GET /api/agent` (private beta, invite beta, open beta).
+- Media files, prompts, models, and the ffmpeg commands are recorded in
+  `scripts/media/README.md`; the list lives in `components/landing/media.ts`.
+- The brand mark (a resume with a green check seal) is drawn inline by
+  `components/ui/BrandMark.tsx`. `app/favicon.ico` (16, 32 and 48 px; the 16 px frame drops
+  the text lines), `app/apple-icon.png`, the manifest icons in `public/brand/` and the
+  Open Graph image use the same drawing.
 
 ### MessageBubble
 
@@ -378,9 +472,20 @@ paint); the CSP `img-src` is the second layer of the same defense.
 - The mobile resume panel is a true modal (`useModalOverlay`): dialog semantics, focus
   trap, Escape to close (unless typing in a field), focus return, scroll lock. On
   desktop it is a plain column and none of that applies.
-- Theme and locale settle **before first paint** via a blocking inline script in
-  `layout.tsx` head; React then hydrates against matching values
-  (`useSyncExternalStore` with distinct server snapshots).
+- Language comes from the URL: English at `/` and `/agent`, Korean at `/ko` and
+  `/ko/agent` (`lib/locale-path.ts`). The `app/ko/*` routes re-export the English pages
+  and only swap metadata; `LanguageProvider` reads `usePathname()`, so the server
+  prerenders each path in its own language. Internal links go through
+  `useLanguage().href()`, and the sitemap lists both paths with hreflang pairs. Unknown
+  paths under `/ko` hit `app/ko/[...rest]`, which calls `notFound()`, so the 404 is
+  rendered on the server in Korean instead of reusing the prerendered English one.
+- There is one root layout, so the server HTML always says `lang="en"`. A blocking
+  inline script in its head sets `lang` from `location.pathname` and the theme from
+  localStorage **before first paint**; the theme then hydrates through
+  `useSyncExternalStore` with a distinct server snapshot.
+- The language toggle rewrites the URL with `history.replaceState`, so the page does not
+  remount and the landing keeps its scroll position. The chat still resets and greets
+  again in the new language; the resume is untouched.
 - Pinch zoom is never blocked; placeholder contrast is held at 4.5:1 and verified in a
   real browser by painting computed oklch colors to a canvas and reading sRGB pixels.
 
@@ -399,8 +504,9 @@ The Workers Builds build command must stay **`npm run cf:build`** (not the raw
 `npx @opennextjs/cloudflare build`): the wrapper stashes **all four env files the
 adapter bakes** (`.env`, `.env.production`, `.env.local`, `.env.production.local`)
 during the build and then fails the build if any secret-shaped value is baked into
-the generated `next-env.mjs`. That scan is the deploy-time guard against shipping a
-key inside the bundle. The build environment holds no secrets (the runtime key
+the generated `next-env.mjs`, or if `AGENT_ACCESS` was baked at all (a baked
+`open` would take over whenever the runtime secret is missing, so the gate would fail
+open). That scan is the deploy-time guard against shipping a key inside the bundle. The build environment holds no secrets (the runtime key
 lives only in the worker's own secret store), and a failed build leaves the
 previous deployment serving, silently; check the Builds dashboard or API when a
 push does not go live.
@@ -418,10 +524,21 @@ push does not go live.
   domain only. (`wrangler deploy` then logs "No targets deployed" because the custom
   domain is dashboard-managed and updates separately; that message is expected.)
 
-Secrets: `npx wrangler secret put OPENAI_API_KEY` (plus optional model overrides).
-The key never reaches any client bundle (`server-only` imports guard every module
-that touches it), and it must **not** be set as a Workers Builds environment
-variable (the build never calls the model; a build-env secret only widens exposure).
+Runtime secrets, each set with `npx wrangler secret put <NAME>`:
+
+| Name | Purpose |
+|:-----|:--------|
+| `AGENT_ACCESS` | `closed` (also when unset) / `invite` / `open`, see [Access gate](#access-gate-srclibaccessts) |
+| `AGENT_INVITE_CODE` | 12+ printable ASCII characters, no spaces; read only in invite mode |
+| `LLM_PROVIDER` | `openai` (default) or `meta` |
+| `OPENAI_API_KEY` / `META_API_KEY` | key for the chosen provider |
+| `LLM_MODEL_STANDARD`, `LLM_MODEL_FAST`, `LLM_REASONING_EFFORT` | optional overrides. Keep the agent effort at `low` or above with OpenAI: the SDK notes that some built-in tools, such as Job Scout's web search, reject `minimal` |
+
+Because the gate defaults to closed, a deployment without `AGENT_ACCESS` serves the
+site with AI turned off. Keys never reach any client bundle (the modules that send them
+import `server-only`, see API key below), and they must **not** be set as Workers Builds
+environment variables (the build never calls the model; a build-env secret only
+widens exposure).
 
 ### workerd polyfill
 
@@ -446,8 +563,11 @@ npm run verify:local    # all four harnesses against it
 
 ### API key
 
-The key exists only in Worker secrets and `.env.local`. Modules touching it import
-`server-only`, so a client-bundle import fails the build.
+Provider keys exist only in Worker secrets and `.env.local`. Modules touching them
+import `server-only`, so a client-bundle import fails the build. (`llm-config.ts` is
+the exception: it only reads the environment, holds no key at module level, and stays
+importable by unit tests; `runner.ts` and `openai-client.ts`, which use the key, are
+server-only.)
 
 ### Rate limiting
 
@@ -504,6 +624,8 @@ errors fall through to the fallback.
 
 ### Cost controls
 
+- The access gate: AI is closed unless `AGENT_ACCESS` says otherwise, and refused
+  requests stop before any model call
 - Paid web search: prompt-limited to 3, hard-aborted at 8 per request
 - Aggregate 48k message-char budget + per-message/count caps + 60k resume cap
 - `maxTurns: 20`, a 5-minute run deadline, and per-IP rate limiting bound the worst case
@@ -523,8 +645,9 @@ No database. State lives in exactly three places:
 | State | Where | Notes |
 |:------|:------|:------|
 | Resume document | browser localStorage (`moa.resume.v1`) | debounced writes, cross-tab sync, explicit delete button (PII on shared machines) |
-| Conversation | OpenAI response chain via `previousResponseId` | server-side at OpenAI, about 30 days retention; cleared client-side on stop/error/locale switch |
-| Preferences | localStorage (`theme`, `locale`) | read pre-paint by the inline script |
+| Conversation | provider response chain via `previousResponseId` | server-side at the provider (OpenAI keeps about 30 days); cleared client-side on stop/error/locale switch |
+| Invite code | browser localStorage (`moa-invite-code`) | only in invite mode; cleared when the server rejects it |
+| Preferences | localStorage (`theme`); language is the URL (`/ko`) | read pre-paint by the inline script |
 
 The server reconstructs everything per request from the body. This is what lets the
 worker scale to zero and deploy with no migrations.
@@ -544,9 +667,20 @@ Baseline as of 2026-07-21:
 | Agent E2E | `node scripts/verify/e2e.mjs <url> all` | 33 checks across 5 scenarios, calls the real model |
 
 `verify:local` runs all four against `cf:preview`; `verify:prod` runs the a11y and e2e
-passes against production. The model-calling harnesses bill the real OpenAI key: run
+passes against production. The model-calling harnesses bill the real provider key: run
 the full production e2e once per release, and iterate on single scenarios
 (`node scripts/verify/e2e.mjs <url> analyzer`) while debugging.
+
+The two model-calling harnesses first read `GET /api/agent` (`scripts/verify/access.mjs`).
+When AI is closed, or in invite mode without `AGENT_INVITE_CODE` in the harness's own
+environment, they record one free check (the POST is refused with the expected code)
+and skip their scenarios. In invite mode with the code set they send it as
+`x-invite-code`. Local runs need `AGENT_ACCESS=open` in `.env.local`, which
+`wrangler dev` reads.
+
+The harnesses set `process.exitCode` and never call `process.exit()` after a fetch: on
+Node 24.13 under Windows that aborts with a libuv assertion
+(`UV_HANDLE_CLOSING`, exit code 127), which breaks the `&&` chain in `verify:local`.
 
 Known nuance: a tool that fails through its `errorFunction` still streams as a normal
 `tool_output` item, so its agent earns a sidebar checkmark despite doing nothing. The
@@ -581,8 +715,13 @@ half-detected.
 
 - **No accounts.** The resume lives only in the browser's localStorage; clearing site
   data or switching devices loses it (JSON export is the manual backup path).
-- **Conversation retention is OpenAI's.** Chained context expires roughly 30 days
-  after the last response; the app then continues from the visible history only.
+- **Conversation retention is the provider's.** OpenAI's chained context expires
+  roughly 30 days after the last response (Meta's window was not measured); the app
+  then continues from the visible history only.
+- **No global spending cap.** Limits are per request and per IP. The access gate is
+  the only switch, so opening AI to everyone (`AGENT_ACCESS=open`) should wait for a
+  daily budget across all users (a Durable Object or D1 counter) and a bot check
+  such as Turnstile.
 - **Rate limiting is per-IP.** Users behind one NAT share a 20/min budget, and a
   distributed attacker is bounded per IP, not globally; there is no per-user budget
   without accounts.

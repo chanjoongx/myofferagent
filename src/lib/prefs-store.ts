@@ -1,7 +1,8 @@
 /**
- * 클라이언트 전용 사용자 설정 저장소 (테마 · 언어)
+ * 클라이언트 전용 사용자 설정 저장소 (테마)
  * ------------------------------------------------------------------
- * 두 값 모두 localStorage와 브라우저 설정에서 오므로 **서버는 알 수 없습니다.**
+ * 테마는 localStorage와 브라우저 설정에서 오므로 **서버는 알 수 없습니다.**
+ * (언어는 2026-11-16 부터 주소로 정합니다. `locale-path.ts` 참고.)
  *
  * ⚠️ 예전 구현은 `useState(() => localStorage.getItem(...))` 였습니다.
  * 서버는 항상 `<html lang="ko" class="dark">` 와 한국어 본문을 프리렌더하는데
@@ -20,7 +21,6 @@
  */
 
 export type Theme = 'light' | 'dark' | 'system';
-export type Locale = 'ko' | 'en';
 
 /* ────────────────────────────────────────────
    공통
@@ -112,64 +112,19 @@ export function subscribeSystemTheme(cb: Listener): () => void {
 }
 
 /* ────────────────────────────────────────────
-   언어
-   ──────────────────────────────────────────── */
-
-const SERVER_LOCALE: Locale = 'ko';
-
-let localeValue: Locale | null = null;
-const localeListeners = new Set<Listener>();
-
-function readLocale(): Locale {
-  if (localeValue === null) {
-    if (typeof window === 'undefined') return SERVER_LOCALE;
-    const saved = readStorage('locale');
-    if (saved === 'ko' || saved === 'en') {
-      localeValue = saved;
-    } else {
-      localeValue = (navigator.language || '').startsWith('en') ? 'en' : 'ko';
-    }
-  }
-  return localeValue;
-}
-
-export function subscribeLocale(cb: Listener): () => void {
-  localeListeners.add(cb);
-  return () => {
-    localeListeners.delete(cb);
-  };
-}
-
-export function getLocaleSnapshot(): Locale {
-  return readLocale();
-}
-
-export function getLocaleServerSnapshot(): Locale {
-  return SERVER_LOCALE;
-}
-
-export function setLocale(next: Locale): void {
-  localeValue = next;
-  writeStorage('locale', next);
-  if (typeof document !== 'undefined') document.documentElement.lang = next;
-  for (const l of localeListeners) l();
-}
-
-/* ────────────────────────────────────────────
    첫 페인트 전에 실행되는 인라인 스크립트
    ──────────────────────────────────────────── */
 
 /**
  * `layout.tsx`의 `<head>`에 인라인으로 삽입됩니다.
  * React가 하이드레이션하기 **전에** class와 lang을 맞춰서 깜빡임을 없앱니다.
- * 여기 로직은 위의 `readTheme`/`readLocale`과 반드시 동일해야 합니다.
+ * 테마는 위의 `readTheme`, lang 은 `locale-path.ts`의 `localeFromPath`와 반드시 같아야 합니다.
+ * (서버 HTML 은 루트 레이아웃 하나라 늘 `lang="en"` 이고, `/ko` 화면은 여기서 고칩니다.)
  */
-export const PREFS_INIT_SCRIPT = `(function(){try{
-var d=document.documentElement,s=localStorage;
-var t=s.getItem('theme');
+export const PREFS_INIT_SCRIPT = `(function(){var d=document.documentElement;
+try{var p=location.pathname;d.lang=(p==='/ko'||p.indexOf('/ko/')===0)?'ko':'en';}catch(e){}
+var t=null;try{t=localStorage.getItem('theme');}catch(e){}
+try{
 var r=(t==='light'||t==='dark')?t:(matchMedia('(prefers-color-scheme: light)').matches?'light':'dark');
 d.classList.remove('light','dark');d.classList.add(r);d.style.colorScheme=r;
-var l=s.getItem('locale');
-if(l!=='ko'&&l!=='en')l=(navigator.language||'').indexOf('en')===0?'en':'ko';
-d.lang=l;
 }catch(e){}})();`;

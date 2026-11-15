@@ -46,6 +46,12 @@ hand off to the next when the conversation calls for it. Upload a resume PDF, ge
 100-point ATS score, search live postings, and draft a tailored cover letter without
 leaving the chat.
 
+> **Live site status (November 2026):** the AI chat on myofferagent.com is switched off for
+> now. Every model call is billed to the operator's own API key, so it stays closed until
+> there is a plan for who pays. The landing page, the resume editor and all exports still
+> work. To try the agents, run the project locally with your own key
+> ([Getting Started](#getting-started)).
+
 <br />
 
 <div align="center">
@@ -130,9 +136,14 @@ leaving the chat.
 - Request caps enforced on real bytes: 1 MB body, 50 messages (48k chars in aggregate), 12k per message, 60k of resume text, 20 agent turns, 8 paid web searches, and a 5-minute run deadline
 - Strict CSP with no external script or connect origins besides Cloudflare Analytics, plus HSTS and Cross-Origin-Opener-Policy; markdown images are never rendered (blocks zero-click data exfiltration)
 
+**Landing**
+- The hero card is drawn in code rather than filmed. A blank resume fills in line by line, gets an ATS score and turns into an offer letter, then starts over. It pauses off screen and in background tabs and holds still under reduced motion
+- Video loops play only while visible and never under reduced motion; phones get smaller files or stills
+
 **Interface**
 - Agent sidebar with live pipeline status; completion checks appear only for agents that actually ran tools
-- Korean / English at runtime, dark / light / system theme, both settled before first paint (no flash)
+- English at `/`, Korean at `/ko`, each rendered on the server in its own language. Switching language keeps your resume
+- Dark / light / system theme settled before first paint (no flash)
 - Mobile resume panel is a real modal: focus trap, Escape, focus return, scroll lock
 - IME-aware input: the Enter that commits Korean composition does not send the message
 
@@ -144,17 +155,18 @@ leaving the chat.
 |:------|:-----------|
 | Framework | Next.js 16 (App Router, webpack build) + React 19 with React Compiler |
 | Agent SDK | @openai/agents 0.6 (TypeScript) |
-| LLM | gpt-5.5 (standard) / gpt-5.4-mini (reserved cost lever), overridable via `OPENAI_MODEL_STANDARD` / `OPENAI_MODEL_FAST` |
+| LLM | OpenAI gpt-5.5 by default (gpt-5.4-mini kept as a cost lever). `LLM_PROVIDER=meta` switches agents and tools to Meta's OpenAI-compatible API (muse-spark-1.3) |
 | Styling | Tailwind CSS v4 (CSS-first `@theme`, oklch palette) |
 | Validation | Zod v4 |
 | PDF parsing | pdfjs-dist 5.x, bundled locally and lazy-loaded in the browser (the CSP blocks CDNs) |
 | Deployment | Cloudflare Workers via @opennextjs/cloudflare + Workers Builds |
+| Landing media | Hero animated in code (CSS 3D, container-query type). Stills from Meta Muse Image and 5-second loops from Runway (Kling 4), encoded with ffmpeg ([`scripts/media/README.md`](scripts/media/README.md)) |
 
 <br />
 
 ## Verification
 
-`npm run check` runs typecheck, 334 unit tests, and the production build. Because none of
+`npm run check` runs typecheck, 356 unit tests, and the production build. Because none of
 that exercises the real Workers runtime, `scripts/verify/` adds four harnesses that run
 against a real browser and a real workerd:
 
@@ -170,6 +182,9 @@ npm run verify:local   # all four against a local workerd (cf:preview)
 npm run verify:prod    # a11y + e2e against production (calls the real model, costs money)
 ```
 
+The two model-calling harnesses check `GET /api/agent` first. If AI access is closed they
+confirm the API refuses the request and skip their scenarios, so nothing is billed.
+
 <br />
 
 ## Getting Started
@@ -177,7 +192,7 @@ npm run verify:prod    # a11y + e2e against production (calls the real model, co
 ### Prerequisites
 
 - Node.js 22+
-- An [OpenAI API key](https://platform.openai.com/api-keys)
+- An [OpenAI API key](https://platform.openai.com/api-keys), or a Meta API key with `LLM_PROVIDER=meta`
 
 ### Setup
 
@@ -188,11 +203,17 @@ npm install
 cp .env.example .env.local
 ```
 
-Add your OpenAI API key to `.env.local`:
+Add your OpenAI API key to `.env.local`, and open AI access for your own machine:
 
 ```
 OPENAI_API_KEY=sk-proj-...
+AGENT_ACCESS=open
 ```
+
+`AGENT_ACCESS` is the switch for who may call the model, because every call bills the
+key owner. It is `closed` unless set, so a fresh deploy never spends money by accident.
+`invite` lets through only requests that carry `AGENT_INVITE_CODE` (12+ printable ASCII characters),
+which users type into the app. Resume editing and export work in every mode.
 
 ### Run
 
@@ -211,7 +232,8 @@ src/
 ├── app/
 │   ├── page.tsx                  # Landing page
 │   ├── agent/page.tsx            # Chat app shell
-│   ├── api/agent/route.ts        # SSE endpoint: rate limit, input caps, abort propagation
+│   ├── ko/                       # Korean routes (/ko, /ko/agent) that re-export the pages above
+│   ├── api/agent/route.ts        # SSE endpoint: rate limit, access gate, input caps, abort propagation
 │   └── robots.ts, sitemap.ts     # Crawler policy
 ├── lib/
 │   ├── agents/
@@ -219,7 +241,9 @@ src/
 │   │   ├── routing.ts, intent.ts # First-turn pre-routing (unit-tested)
 │   │   ├── sanitize.ts           # Fencing for untrusted text, linear-time marker folding
 │   │   ├── fabrication.ts        # Rejects invented numbers in bullet rewrites
-│   │   ├── model-config.ts       # Model names, env-overridable
+│   │   ├── llm-config.ts         # Provider (OpenAI or Meta), base URL, models, reasoning effort
+│   │   ├── runner.ts             # Agents SDK Runner bound to that provider
+│   │   ├── model-config.ts       # Active model names
 │   │   ├── openai-client.ts      # Timeouts, retries, schema-repair JSON calls
 │   │   └── tools/                # Resume patch tools, ATS analysis, job/match reporting
 │   ├── resume/
@@ -229,15 +253,19 @@ src/
 │   │   ├── export.ts             # PDF / DOCX / MD / JSON downloads
 │   │   └── render/               # markdown.ts, print-html.ts, docx.ts
 │   ├── rate-limit.ts             # Cloudflare rate limiting binding, in-memory fallback
+│   ├── access.ts                 # AGENT_ACCESS switch: closed (default), invite, open
 │   ├── i18n.ts                   # ko/en dictionary (parity-tested)
+│   ├── locale-path.ts            # URL to language: English by default, Korean under /ko
 │   └── types.ts                  # Shared API and domain types
 ├── components/
-│   ├── chat/                     # ChatInterface, MessageBubble, AgentStatusPanel
+│   ├── landing/                  # Scroll landing: resume-to-offer hero, agents reel, demo window
+│   ├── chat/                     # ChatInterface, MessageBubble, AgentStatusPanel, AccessNotice
 │   ├── resume/                   # ResumePanel, EditableText, ATSScoreCard
 │   ├── jobs/                     # JobCard
-│   └── ui/                       # Toast
+│   └── ui/                       # Toast, BrandMark (the logo, same drawing as the favicon)
 scripts/
-└── verify/                       # Real-browser and workerd verification harnesses
+├── verify/                       # Real-browser and workerd verification harnesses
+└── media/README.md               # Where the landing images and videos came from
 ```
 
 <br />
@@ -253,8 +281,15 @@ npm run cf:preview     # local workerd preview at http://localhost:8787
 npm run cf:deploy      # manual deploy, emergency use only (bypasses Workers Builds)
 ```
 
-`OPENAI_API_KEY` must be set as an encrypted variable on the worker
-(`npx wrangler secret put OPENAI_API_KEY`).
+Runtime settings live in the worker's encrypted variables
+(`npx wrangler secret put <NAME>`), never in the build environment:
+
+| Name | Value |
+|:-----|:------|
+| `AGENT_ACCESS` | `closed` (default), `invite`, or `open` |
+| `AGENT_INVITE_CODE` | invite code, 12+ printable ASCII characters without spaces, used only with `invite` |
+| `LLM_PROVIDER` | `openai` (default) or `meta` |
+| `OPENAI_API_KEY` / `META_API_KEY` | key for the chosen provider |
 
 <br />
 

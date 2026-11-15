@@ -62,9 +62,12 @@ if (existsSync(generated)) {
   // 이름 기반 백스톱(넷 다 stash하므로 1차 방어는 위에 있음). 대소문자·숫자를
   // 포함하고 PASSWORD/CREDENTIAL까지 잡도록 넓혔습니다.
   const leaked =
-    /"([A-Za-z0-9_]*(?:KEY|SECRET|TOKEN|PASSWORD|CREDENTIAL)[A-Za-z0-9_]*)":"[^"]{8,}"/i.exec(
+    /"([A-Za-z0-9_]*(?:KEY|SECRET|TOKEN|PASSWORD|CREDENTIAL|INVITE_CODE)[A-Za-z0-9_]*)":"[^"]{8,}"/i.exec(
       contents,
-    );
+    ) ??
+    // 구워진 값은 런타임 시크릿이 없을 때 폴백으로 쓰입니다. AGENT_ACCESS=open 이 구워지면
+    // 시크릿을 넣지 않은 배포가 닫힘 대신 열림이 됩니다.
+    /"(AGENT_ACCESS)":"[^"]+"/.exec(contents);
   if (leaked) {
     console.error(
       `\n[cf-build] 중단: 빌드 산출물에 시크릿이 들어 있습니다 (${leaked[1]}).\n` +

@@ -1,5 +1,4 @@
 import { Agent, handoff, webSearchTool, type RunContext } from '@openai/agents';
-import { MODEL_CONFIG } from './model-config';
 import { ctxOf, type AppContext } from './context';
 import { completeness, describeMissing } from '@/lib/resume/schema';
 import { RESUME_BUILDER_TOOLS, getResume } from './tools/resume-tools';
@@ -136,7 +135,6 @@ function instructions(
 
 export const applicationWriterAgent = new Agent<AppContext>({
   name: 'Application Writer',
-  model: MODEL_CONFIG.standard,
   tools: [getResume],
   handoffs: [],
   instructions: instructions(
@@ -177,7 +175,6 @@ of walking them through manual steps. You never regenerate the whole document yo
 
 export const matchStrategyAgent = new Agent<AppContext>({
   name: 'Match Strategy',
-  model: MODEL_CONFIG.standard,
   tools: [getResume, reportMatch],
   handoffs: [
     handoff(applicationWriterAgent, {
@@ -224,7 +221,6 @@ After calling it, explain the findings in prose and ask whether they want to app
 
 export const jobScoutAgent = new Agent<AppContext>({
   name: 'Job Scout',
-  model: MODEL_CONFIG.standard,
   tools: [webSearchTool(), getResume, reportJobs],
   handoffs: [
     handoff(matchStrategyAgent, {
@@ -301,7 +297,6 @@ they gave (role, location, stack). Do not demand a resume first.
 
 export const resumeAnalyzerAgent = new Agent<AppContext>({
   name: 'Resume Analyzer',
-  model: MODEL_CONFIG.standard,
   tools: [getResume, importResumeText, analyzeAts],
   handoffs: [
     handoff(jobScoutAgent, {
@@ -348,7 +343,6 @@ Cite the numbers ("18 out of 20"). Never guess at information not in the resume.
 
 export const resumeBuilderAgent = new Agent<AppContext>({
   name: 'Resume Builder',
-  model: MODEL_CONFIG.standard,
   tools: RESUME_BUILDER_TOOLS,
   handoffs: [
     handoff(resumeAnalyzerAgent, {
@@ -433,7 +427,6 @@ When completeness is high enough, offer the ATS analysis and hand off to Resume 
 
 export const triageAgent = new Agent<AppContext>({
   name: 'Triage Agent',
-  model: MODEL_CONFIG.standard,
   tools: [],
   handoffs: [
     handoff(resumeBuilderAgent, {

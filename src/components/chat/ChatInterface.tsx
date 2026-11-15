@@ -20,7 +20,14 @@ import { useLanguage } from "@/lib/i18n-context";
 import { useMediaQuery, useModalOverlay, MOBILE_QUERY } from "@/lib/use-modal-overlay";
 import { useToast } from "@/components/ui/Toast";
 import { useResume } from "@/lib/resume/use-resume";
-import { streamAgent } from "@/lib/agent-client";
+import {
+  streamAgent,
+  fetchAgentAccess,
+  getInviteCode,
+  setInviteCode,
+  type AgentAccessState,
+} from "@/lib/agent-client";
+import AccessNotice from "./AccessNotice";
 import { AGENT_NAMES } from "@/lib/agents/constants";
 import { MAX_HISTORY_MESSAGES, type StructuredData, type MatchAnalysis } from "@/lib/types";
 import type { ResumeDocument } from "@/lib/resume/schema";
@@ -217,6 +224,19 @@ export default function ChatInterface() {
   const [lastResponseId, setLastResponseId] = useState<string | null>(null);
   const [keyboardOpen, setKeyboardOpen] = useState(false);
   const [panelOpen, setPanelOpen] = useState(false);
+  /* AI 사용 상태. 'unknown'(조회 실패 포함)이면 잠그지 않고 서버 판정에 맡깁니다. */
+  const [access, setAccess] = useState<AgentAccessState>("unknown");
+  const [hasInvite, setHasInvite] = useState(false);
+  const aiLocked = access === "closed" || (access === "invite" && !hasInvite);
+  useEffect(() => {
+    const ac = new AbortController();
+    fetchAgentAccess(ac.signal).then((state) => {
+      if (ac.signal.aborted) return;
+      setAccess(state);
+      setHasInvite(!!getInviteCode());
+    });
+    return () => ac.abort();
+  }, []);
   const panelRef = useRef<HTMLElement>(null);
   /* 패널은 모바일에서만 오버레이입니다. 데스크톱에서는 나란히 놓인 컬럼이라
    * 포커스 트랩·Escape 닫기·스크롤 잠금을 걸면 오히려 방해가 됩니다. */
@@ -610,12 +630,24 @@ export default function ChatInterface() {
             },
 
             onError: (rawMessage) => {
+              // 코드를 보냈다가 거절됐는지, 코드 없이 보냈는지(상태 조회 실패 등)에 따라 안내가 다릅니다
+              const sentInvite = !!getInviteCode();
+              if (rawMessage === 'AGENT_CLOSED') setAccess('closed');
+              if (rawMessage === 'INVITE_REQUIRED') {
+                setInviteCode(null);
+                setHasInvite(false);
+                setAccess('invite');
+              }
               const message =
                 rawMessage === 'PAYLOAD_TOO_LARGE'
                   ? t('chat.tooLarge')
                   : rawMessage === 'STREAM_TRUNCATED'
                     ? t('chat.error')
-                    : rawMessage;
+                    : rawMessage === 'AGENT_CLOSED'
+                      ? t('chat.closed')
+                      : rawMessage === 'INVITE_REQUIRED'
+                        ? t(sentInvite ? 'chat.inviteInvalid' : 'access.inviteTitle')
+                        : rawMessage;
               endStreaming();
               /* 실패한 턴은 응답 체인에 없습니다 (handleStop과 같은 이유).
                * 체인을 비워 다음 턴이 화면의 전체 이력을 보내게 합니다. */
@@ -819,7 +851,7 @@ export default function ChatInterface() {
                 <div className="flex justify-center">
                   <button
                     onClick={handleRetry}
-                    disabled={isLoading}
+                    disabled={isLoading || aiLocked}
                     className="inline-flex items-center gap-1.5 rounded-full border border-surface-border bg-surface-elevated px-3.5 py-1.5 text-[11px] text-text-secondary transition-colors hover:border-accent/40 hover:text-accent disabled:opacity-40"
                   >
                     <RotateCcw className="h-3 w-3" />
@@ -847,6 +879,16 @@ export default function ChatInterface() {
 
         {/* ── 입력 영역 ── */}
         <div className="shrink-0 border-t border-surface-border bg-surface/80 backdrop-blur px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+          {aiLocked && (
+            <AccessNotice
+              mode={access === "invite" ? "invite" : "closed"}
+              onInvite={(code) => {
+                setInviteCode(code);
+                setHasInvite(true);
+                requestAnimationFrame(() => textareaRef.current?.focus());
+              }}
+            />
+          )}
           {attachedFile && (
             <div className="mb-2 inline-flex items-center gap-2 rounded-lg bg-accent/8 border border-accent/20 px-3 py-1.5 text-xs text-accent">
               <FileText className="h-3.5 w-3.5" />
@@ -867,7 +909,8 @@ export default function ChatInterface() {
           <div className="flex items-end gap-2">
             <button
               onClick={() => fileInputRef.current?.click()}
-              className="shrink-0 flex h-11 w-11 items-center justify-center rounded-lg border border-surface-border text-text-secondary transition-colors hover:bg-surface-elevated hover:text-text-primary hover:border-accent/30"
+              disabled={aiLocked}
+              className="shrink-0 flex h-11 w-11 items-center justify-center rounded-lg border border-surface-border text-text-secondary transition-colors hover:bg-surface-elevated hover:text-text-primary hover:border-accent/30 disabled:cursor-not-allowed disabled:opacity-40"
               title={t("chat.pdfTooltip")}
               aria-label={t("chat.pdfTooltip")}
             >
@@ -889,7 +932,8 @@ export default function ChatInterface() {
               placeholder={t("chat.placeholder")}
               aria-label={t("chat.placeholder")}
               rows={1}
-              className="flex-1 resize-none rounded-xl border border-surface-border bg-surface-elevated px-4 py-2.5 text-base sm:text-sm text-text-primary placeholder:text-text-secondary/50 outline-none transition-colors focus:border-accent/40 focus:ring-1 focus:ring-accent/20"
+              disabled={aiLocked}
+              className="flex-1 resize-none disabled:cursor-not-allowed disabled:opacity-50 rounded-xl border border-surface-border bg-surface-elevated px-4 py-2.5 text-base sm:text-sm text-text-primary placeholder:text-text-secondary/50 outline-none transition-colors focus:border-accent/40 focus:ring-1 focus:ring-accent/20"
             />
 
             {/* 모바일 이력서 패널 토글 */}
@@ -914,7 +958,7 @@ export default function ChatInterface() {
             ) : (
               <button
                 onClick={sendMessage}
-                disabled={!input.trim() && !resumeText}
+                disabled={aiLocked || (!input.trim() && !resumeText)}
                 className="shrink-0 flex h-11 w-11 items-center justify-center rounded-lg bg-accent text-surface transition-all hover:brightness-110 disabled:opacity-30 disabled:cursor-not-allowed active:scale-95"
                 aria-label={t("chat.send")}
               >

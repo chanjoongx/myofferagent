@@ -17,6 +17,7 @@ import {
   Monitor,
   Plus,
 } from "lucide-react";
+import { BrandMark } from "@/components/ui/BrandMark";
 import { useLanguage } from "@/lib/i18n-context";
 import { useTheme, type Theme } from "@/lib/theme-context";
 import { AGENT_NAMES } from "@/lib/agents/constants";
@@ -58,7 +59,7 @@ export default memo(function AgentStatusPanel({
   onNewConversation,
   isLoading,
 }: AgentStatusPanelProps) {
-  const { locale, setLocale, t } = useLanguage();
+  const { locale, setLocale, href, t } = useLanguage();
   const { theme, setTheme } = useTheme();
   const [mobileOpen, setMobileOpen] = useState(false);
 
@@ -70,13 +71,11 @@ export default memo(function AgentStatusPanel({
     <div className="flex flex-col h-full">
       {/* ── Logo (desktop) ── */}
       <Link
-        href="/"
+        href={href("/")}
         className="hidden md:flex items-center gap-2 px-5 pt-5 pb-2 text-sm font-semibold tracking-tight text-text-primary hover:text-accent transition-colors"
         aria-label={t("nav.home")}
       >
-        <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-accent text-surface">
-          <Zap className="h-3.5 w-3.5" strokeWidth={2.2} />
-        </div>
+        <BrandMark className="h-7 w-7" />
         <span>
           My Offer <span className="text-accent">Agent</span>
         </span>
@@ -191,12 +190,12 @@ export default memo(function AgentStatusPanel({
             <div className="mt-2 flex items-center gap-2">
               {/* Home */}
               <Link
-                href="/"
+                href={href("/")}
                 onClick={() => setMobileOpen(false)}
-                className="flex h-8 items-center justify-center rounded-lg border border-surface-border bg-surface-elevated/40 px-2.5 text-text-secondary hover:border-accent/40 hover:text-accent transition-colors"
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition-opacity hover:opacity-80"
                 aria-label={t("nav.home")}
               >
-                <Zap className="h-3.5 w-3.5" strokeWidth={2} />
+                <BrandMark className="h-8 w-8" />
               </Link>
 
               {/* New conversation */}

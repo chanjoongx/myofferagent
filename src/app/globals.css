@@ -222,6 +222,420 @@ html.light .custom-scrollbar::-webkit-scrollbar-thumb:hover {
   }
 }
 
+/* ── Landing (다크 고정) ──
+ * 랜딩은 영상과 어두운 그림 위에 글을 얹는 화면이라 테마와 상관없이 다크 값으로
+ * 고정합니다. 토큰만 다시 선언하므로 Tailwind 유틸리티(bg-surface 등)가 그대로
+ * 따라옵니다. ⚠️ 안쪽에서 `light:` 변형을 쓰면 html.light 일 때 켜지므로 쓰지 않습니다. */
+.landing {
+  color-scheme: dark;
+  --color-accent: oklch(0.765 0.177 163.22);
+  --color-accent-hover: oklch(0.700 0.177 163.22);
+  --color-surface: oklch(0.100 0.005 285.82);
+  --color-surface-elevated: oklch(0.155 0.008 285.82);
+  --color-surface-border: oklch(0.240 0.010 285.82);
+  --color-text-primary: oklch(0.960 0.005 285.82);
+  --color-text-secondary: oklch(0.720 0.010 285.82);
+  background: var(--color-surface);
+  color: var(--color-text-primary);
+  /* 한글은 기본값이면 음절마다 줄을 바꿔 "에이전/트" 처럼 끊깁니다. 낱말 단위로 바꿉니다. */
+  word-break: keep-all;
+  overflow-wrap: break-word;
+}
+/* 랜딩에서 위아래로 끝까지 당겼을 때 라이트 배경이 비치지 않게 */
+body:has(.landing) {
+  background: oklch(0.100 0.005 285.82);
+}
+
+/* 외곽선 글자 (마지막 CTA의 큰 글자) */
+.text-outline {
+  color: transparent;
+  -webkit-text-stroke: 1px oklch(0.960 0.005 285.82 / 0.28);
+}
+
+/* 흐르는 글자 띠. 트랙에 같은 내용을 두 번 넣고 -50%까지 옮겨 끊김 없이 돕니다. */
+@keyframes marquee {
+  from { transform: translateX(0); }
+  to { transform: translateX(-50%); }
+}
+.marquee-track {
+  display: flex;
+  width: max-content;
+  animation: marquee 60s linear infinite;
+}
+.marquee-track[data-reverse="true"] {
+  animation-direction: reverse;
+}
+
+/* 스크롤로 나타나기. data-inview는 use-in-view 훅이 붙입니다. */
+.reveal {
+  opacity: 0;
+  transform: translateY(28px);
+  transition:
+    opacity 0.9s cubic-bezier(0.16, 1, 0.3, 1),
+    transform 0.9s cubic-bezier(0.16, 1, 0.3, 1);
+}
+.reveal[data-inview="true"] {
+  opacity: 1;
+  transform: none;
+}
+
+/* 점수 고리 채우기 */
+@keyframes ring-fill {
+  from { stroke-dashoffset: var(--ring-full); }
+  to { stroke-dashoffset: var(--ring-target); }
+}
+
+/* ── 히어로: 빈 이력서 → 채워진 이력서 → 오퍼 레터 (ResumeMorph.tsx) ──
+ * 3D 구조: .morph-fade(원근, 사라짐) > .morph-float(떠 있기, 기울기) > .morph-card(뒤집기) > 앞뒤 면.
+ * 투명도 · 흐림은 반드시 .morph-fade 에만 줍니다. preserve-3d 요소에 주면 3D 가 평면으로
+ * 눌려 뒤집힌 면이 거울상으로 보입니다. */
+@property --morph-ats {
+  syntax: "<integer>";
+  inherits: true;
+  initial-value: 0;
+}
+
+.morph-fade {
+  perspective: 1700px;
+  transition:
+    opacity 0.6s ease,
+    filter 0.6s ease,
+    transform 0.7s cubic-bezier(0.16, 1, 0.3, 1);
+}
+.morph-fade[data-gone="true"] {
+  opacity: 0;
+  filter: blur(8px);
+  transform: translateY(-4%) scale(0.96);
+}
+
+@keyframes morph-float {
+  0%, 100% { transform: translateY(0) rotateX(7deg) rotateY(-15deg) rotateZ(1.5deg); }
+  50% { transform: translateY(-14px) rotateX(5deg) rotateY(-11deg) rotateZ(0.6deg); }
+}
+.morph-float {
+  transform-style: preserve-3d;
+  animation: morph-float 7s ease-in-out infinite;
+}
+
+.morph-card {
+  position: relative;
+  transform-style: preserve-3d;
+  transition: transform 0.9s cubic-bezier(0.65, 0, 0.35, 1);
+}
+.morph-card[data-flipped="true"] {
+  transform: rotateY(180deg);
+}
+/* 되돌리기 단계: 안 보이는 동안 전환 없이 처음 모습으로 */
+.morph-card[data-instant="true"],
+.morph-card[data-instant="true"] * {
+  transition: none !important;
+}
+
+.morph-face {
+  position: absolute;
+  inset: 0;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+.morph-back {
+  transform: rotateY(180deg);
+}
+
+/* 종이. 글자 크기는 카드 너비 기준(cqw)이라 폰에서도 같은 비율입니다. */
+.morph-paper {
+  --paper-ink: oklch(0.27 0.012 285.82);
+  --paper-ink-2: oklch(0.42 0.012 285.82);
+  --paper-ink-3: oklch(0.56 0.01 285.82);
+  --paper-accent: oklch(0.52 0.12 163.22);
+  --paper-rule: oklch(0.88 0.006 285.82);
+  container-type: inline-size;
+  overflow: hidden;
+  border-radius: 18px;
+  background: linear-gradient(165deg, oklch(0.99 0.003 100), oklch(0.935 0.006 100));
+  box-shadow:
+    0 0 0 1px color-mix(in oklch, var(--color-accent) 55%, transparent),
+    0 0 48px -10px color-mix(in oklch, var(--color-accent) 55%, transparent),
+    0 60px 120px -50px oklch(0 0 0 / 0.95);
+}
+.morph-letter {
+  background: linear-gradient(165deg, oklch(0.985 0.012 90), oklch(0.93 0.02 85));
+}
+/* 빛 반사 */
+.morph-paper::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(118deg, transparent 38%, oklch(1 0 0 / 0.55) 48%, transparent 58%);
+  mix-blend-mode: soft-light;
+}
+
+/* 빈 칸 막대와 써지는 글자 */
+.morph-skel {
+  position: absolute;
+  left: 0;
+  top: 50%;
+  height: 0.62em;
+  margin-top: -0.31em;
+  border-radius: 9999px;
+  background: var(--paper-rule);
+  transition: opacity 0.35s ease;
+}
+.morph-skel[data-on="true"] {
+  opacity: 0;
+}
+.morph-ink {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  opacity: 0;
+  clip-path: inset(0 100% 0 0);
+  transition:
+    opacity 0.25s ease,
+    clip-path 0.6s cubic-bezier(0.3, 0.7, 0.2, 1);
+}
+.morph-ink[data-on="true"] {
+  opacity: 1;
+  clip-path: inset(0 0 0 0);
+}
+.morph-dot {
+  width: 0.9cqw;
+  height: 0.9cqw;
+  flex-shrink: 0;
+  border-radius: 9999px;
+  background: var(--paper-rule);
+  transition: background-color 0.3s ease;
+}
+.morph-dot[data-on="true"] {
+  background: var(--paper-accent);
+}
+.morph-chip {
+  border: 1px solid var(--paper-rule);
+  border-radius: 9999px;
+  padding: 0.5cqw 1.8cqw;
+  font-size: 2.2cqw;
+  color: var(--paper-ink-2);
+  background: oklch(1 0 0 / 0.6);
+  opacity: 0;
+  transform: scale(0.8);
+  transition:
+    opacity 0.3s ease,
+    transform 0.45s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+.morph-chip[data-on="true"] {
+  opacity: 1;
+  transform: none;
+}
+
+/* 빈 종이를 훑는 스캔 줄 */
+.morph-scan {
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 16%;
+  pointer-events: none;
+  opacity: 0;
+  background: linear-gradient(
+    to bottom,
+    transparent,
+    color-mix(in oklch, var(--color-accent) 18%, transparent) 70%,
+    var(--color-accent) 97%,
+    transparent
+  );
+}
+.morph-scan[data-on="true"] {
+  animation: morph-scan 1.5s cubic-bezier(0.45, 0, 0.55, 1) 0.1s both;
+}
+@keyframes morph-scan {
+  0% { transform: translateY(-100%); opacity: 0; }
+  12%, 88% { opacity: 1; }
+  100% { transform: translateY(625%); opacity: 0; }
+}
+
+/* ATS 점수 고리: 숫자는 등록한 정수 속성을 옮겨 셉니다 */
+.morph-ats {
+  --morph-ats: 0;
+  position: relative;
+  display: grid;
+  place-items: center;
+  align-content: center;
+  width: 15cqw;
+  aspect-ratio: 1;
+  border-radius: 9999px;
+  background: conic-gradient(var(--paper-accent) calc(var(--morph-ats) * 1%), var(--paper-rule) 0);
+  opacity: 0;
+  transform: scale(0.8);
+  transition:
+    --morph-ats 1.3s cubic-bezier(0.2, 0.7, 0.2, 1) 0.15s,
+    opacity 0.35s ease,
+    transform 0.5s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+.morph-ats::before {
+  content: "";
+  position: absolute;
+  inset: 1.3cqw;
+  border-radius: inherit;
+  background: oklch(0.985 0.003 100);
+}
+.morph-ats[data-on="true"] {
+  --morph-ats: 92;
+  opacity: 1;
+  transform: none;
+}
+.morph-ats-num {
+  position: relative;
+  counter-reset: ats var(--morph-ats);
+  font-size: 4.4cqw;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--paper-ink);
+}
+.morph-ats-num::after {
+  content: counter(ats);
+}
+
+/* 오퍼 레터 본문 */
+.morph-rise {
+  opacity: 0;
+  transform: translateY(1.4cqw);
+  transition:
+    opacity 0.5s ease,
+    transform 0.6s cubic-bezier(0.16, 1, 0.3, 1);
+}
+.morph-rise[data-on="true"] {
+  opacity: 1;
+  transform: none;
+}
+
+/* 봉인 도장 */
+.morph-seal {
+  position: absolute;
+  right: 7cqw;
+  bottom: 6cqw;
+  display: grid;
+  place-items: center;
+  width: 19cqw;
+  aspect-ratio: 1;
+  border-radius: 9999px;
+  color: oklch(0.96 0.03 163.22);
+  background: radial-gradient(circle at 35% 30%, oklch(0.74 0.16 163.22), oklch(0.52 0.13 163.22) 58%, oklch(0.38 0.1 163.22));
+  box-shadow:
+    inset 0 0 0 1.1cqw oklch(0.42 0.11 163.22 / 0.55),
+    0 1.4cqw 2.6cqw -0.6cqw oklch(0.3 0.08 163.22 / 0.6);
+  opacity: 0;
+  transform: scale(1.9) rotate(-30deg);
+  transition:
+    opacity 0.2s ease,
+    transform 0.55s cubic-bezier(0.3, 1.6, 0.5, 1);
+}
+.morph-seal::before {
+  content: "";
+  position: absolute;
+  inset: 2.4cqw;
+  border-radius: inherit;
+  border: 0.35cqw dashed oklch(0.92 0.05 163.22 / 0.6);
+}
+.morph-seal[data-on="true"] {
+  opacity: 1;
+  transform: scale(1) rotate(-12deg);
+}
+.morph-spark {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 1.2cqw;
+  height: 1.2cqw;
+  margin: -0.6cqw;
+  border-radius: 9999px;
+  background: var(--color-accent);
+  opacity: 0;
+}
+.morph-seal[data-on="true"] .morph-spark {
+  animation: morph-spark 0.8s cubic-bezier(0.2, 0.7, 0.2, 1) 0.15s both;
+}
+@keyframes morph-spark {
+  0% { opacity: 1; transform: rotate(var(--a)) translateX(6cqw) scale(1); }
+  100% { opacity: 0; transform: rotate(var(--a)) translateX(17cqw) scale(0.3); }
+}
+
+@keyframes morph-shadow {
+  0%, 100% { transform: scaleX(1); opacity: 0.7; }
+  50% { transform: scaleX(0.9); opacity: 0.5; }
+}
+.morph-shadow {
+  animation: morph-shadow 7s ease-in-out infinite;
+}
+
+/* 단계 진행 막대 */
+.morph-bar {
+  transform: scaleX(0);
+  transform-origin: left;
+}
+.morph-bar[data-state="done"] {
+  transform: scaleX(1);
+}
+.morph-bar[data-state="active"] {
+  animation: morph-bar var(--ms) linear both;
+}
+.morph-bar[data-paused="true"] {
+  animation-play-state: paused;
+}
+@keyframes morph-bar {
+  from { transform: scaleX(0); }
+  to { transform: scaleX(1); }
+}
+
+/* 히어로 배경의 떠오르는 빛 알갱이 */
+.lp-particle {
+  position: absolute;
+  border-radius: 9999px;
+  opacity: 0;
+  box-shadow: 0 0 6px currentColor;
+  animation: lp-rise var(--dur) linear var(--delay) infinite;
+}
+@keyframes lp-rise {
+  0% { transform: translate3d(0, 0, 0); opacity: 0; }
+  15%, 80% { opacity: 0.85; }
+  100% { transform: translate3d(var(--dx), -160px, 0); opacity: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .marquee-track {
+    animation: none;
+  }
+  .reveal {
+    opacity: 1;
+    transform: none;
+  }
+  .morph-float {
+    animation: none;
+    transform: rotateX(6deg) rotateY(-13deg) rotateZ(1deg);
+  }
+  .morph-shadow {
+    animation: none;
+  }
+  .lp-particle {
+    animation: none;
+    opacity: 0.4;
+  }
+  /* 히어로 카드: 서버 HTML 은 빈 이력서라 하이드레이션 전에 스캔이 돌 수 있고, 그 뒤 채워진 이력서로
+     바뀔 때 전환이 재생됩니다. 둘 다 CSS 에서 막습니다 */
+  .morph-scan {
+    display: none;
+  }
+  .morph-fade,
+  .morph-card,
+  .morph-skel,
+  .morph-ink,
+  .morph-dot,
+  .morph-chip,
+  .morph-ats,
+  .morph-rise,
+  .morph-seal {
+    transition: none;
+  }
+}
+
 /* ── Subtle grid ── */
 html.dark .grid-bg {
   background-image: linear-gradient(

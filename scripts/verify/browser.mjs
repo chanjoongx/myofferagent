@@ -23,8 +23,8 @@ const check = (name, pass, detail = '') => {
 };
 
 const browser = await chromium.launch();
-// 로케일을 고정합니다 — 지정하지 않으면 OS 언어를 따라가서, 이 하네스의
-// 한국어 라벨('이름', '메시지를 입력하세요...') 검증이 머신에 따라 흔들립니다.
+// 이 하네스는 한국어 라벨('이름', '메시지를 입력하세요...')로 찾으므로 /ko/agent 를 엽니다
+// (언어는 주소로 정합니다). 날짜 같은 브라우저 형식도 한국어로 맞춰 둡니다.
 const page = await browser.newPage({ locale: 'ko-KR' });
 
 /* ── 콘솔·네트워크 수집 ── */
@@ -52,7 +52,7 @@ check('PDF 생성됨', pdfBuffer.length > 1000, `${pdfBuffer.length} bytes`);
 
 /* ══════════ 2. /agent 로드 ══════════ */
 console.log('\n\x1b[1m═══ 2. /agent 로드 + CSP ═══\x1b[0m');
-await page.goto(`${BASE}/agent`, { waitUntil: 'networkidle' });
+await page.goto(`${BASE}/ko/agent`, { waitUntil: 'networkidle' });
 
 check('페이지 로드', await page.getByPlaceholder('메시지를 입력하세요...').isVisible());
 check('이력서 패널 렌더', await page.getByLabel('이름', { exact: true }).first().isVisible().catch(() => false));
@@ -165,8 +165,8 @@ console.log('\n\x1b[1m═══ 7. 다중 탭 동기화 ═══\x1b[0m');
 const syncCtx = await browser.newContext({ locale: 'ko-KR' });
 const tabA = await syncCtx.newPage();
 const tabB = await syncCtx.newPage();
-await tabA.goto(`${BASE}/agent`, { waitUntil: 'networkidle' });
-await tabB.goto(`${BASE}/agent`, { waitUntil: 'networkidle' });
+await tabA.goto(`${BASE}/ko/agent`, { waitUntil: 'networkidle' });
+await tabB.goto(`${BASE}/ko/agent`, { waitUntil: 'networkidle' });
 await tabA.getByLabel('이름', { exact: true }).first().fill('동기화확인');
 await tabA.waitForTimeout(800); // 디바운스 저장(400ms) + storage 이벤트 전파 여유
 const syncedName = await tabB.getByLabel('이름', { exact: true }).first().inputValue();

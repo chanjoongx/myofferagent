@@ -26,8 +26,8 @@
 | PDF 파싱 | pdfjs-dist (**로컬 번들** 동적 import) | 5.5.x |
 | DOCX 생성 | docx (클라이언트, 동적 import) | 9.7.x |
 | 아이콘 | lucide-react | - |
-| 테스트 | vitest (순수 로직 + 도구 실행 경로 334개) + 검증 하네스 4종 (`scripts/verify/`) | 3.2.x |
-| 서버 보호 | server-only (`lib/agents/tools/*`, openai-client, rate-limit) | - |
+| 테스트 | vitest (순수 로직 + 도구 실행 경로 356개) + 검증 하네스 4종 (`scripts/verify/`) | 3.2.x |
+| 서버 보호 | server-only (`lib/agents/tools/*`, openai-client, runner, rate-limit, access) | - |
 | 배포 | Cloudflare Workers (@opennextjs/cloudflare + wrangler, push 시 Workers Builds 자동 배포) | - |
 
 ## 프레임워크 주의사항
@@ -98,28 +98,32 @@
 ~/Desktop/main/dev/myofferagent-com/
 ├── src/
 │   ├── app/
-│   │   ├── layout.tsx              ← 루트 레이아웃 (다국어/테마 Provider)
-│   │   ├── page.tsx                ← 랜딩 페이지
+│   │   ├── layout.tsx              ← 루트 레이아웃 (다국어/테마 Provider, 서버 HTML 은 늘 lang="en")
+│   │   ├── page.tsx                ← 랜딩 페이지 (스크롤형, 테마와 상관없이 다크 · components/landing 조립)
 │   │   ├── globals.css             ← Tailwind v4 테마 + CSS 변수
 │   │   ├── error.tsx               ← 전역 에러 바운더리
 │   │   ├── global-error.tsx        ← 루트 레이아웃 밖 오류의 최후 방어선
 │   │   ├── not-found.tsx           ← 404 페이지
-│   │   ├── robots.ts / sitemap.ts  ← 크롤러 정책 (현재 noindex) + 공개 경로 2개
+│   │   ├── robots.ts / sitemap.ts  ← 크롤러 정책 (현재 noindex) + 공개 경로 4개 (영어 · /ko 짝, hreflang)
+│   │   ├── favicon.ico · apple-icon.png · opengraph-image.png ← 브랜드 마크 (components/ui/BrandMark 와 같은 그림)
 │   │   ├── agent/
 │   │   │   ├── page.tsx            ← 에이전트 채팅 화면
 │   │   │   ├── loading.tsx         ← 로딩 스켈레톤
 │   │   │   └── error.tsx           ← 채팅 에러 바운더리
+│   │   ├── ko/                     ← 한국어 주소 (/ko · /ko/agent): 영어 페이지를 다시 내보내고 메타데이터만 한국어. [...rest] 는 404 를 서버에서 한국어로
 │   │   └── api/
 │   │       └── agent/
-│   │           └── route.ts        ← [백엔드] 에이전트 API (SSE 스트리밍)
+│   │           └── route.ts        ← [백엔드] 에이전트 API (POST: SSE 스트리밍 · GET: AI 사용 상태)
 │   ├── lib/
 │   │   ├── types.ts                ← API 요청/응답 + SSE 이벤트 유니온 (프론트·백 공유)
 │   │   ├── agent-client.ts         ← SSE 클라이언트 (fetch + 수동 파싱; EventSource는 POST 불가)
 │   │   ├── rate-limit.ts           ← ⚠️ server-only: Cloudflare 레이트리미터 바인딩 + 폴백
+│   │   ├── access.ts               ← ⚠️ server-only: AI 사용 스위치 AGENT_ACCESS (closed 기본 · invite · open)
 │   │   ├── i18n.ts                 ← 다국어 번역 키 (ko/en)
-│   │   ├── i18n-context.tsx        ← 다국어 React Context
+│   │   ├── i18n-context.tsx        ← 다국어 Context (언어는 주소에서: usePathname → localeFromPath, 링크는 href())
+│   │   ├── locale-path.ts          ← 주소와 언어 (영어 기본 · 한국어는 /ko 접두사)
 │   │   ├── theme-context.tsx       ← 다크/라이트 테마 Context
-│   │   ├── prefs-store.ts          ← 테마·로케일 외부 저장소 + 페인트 전 인라인 스크립트
+│   │   ├── prefs-store.ts          ← 테마 외부 저장소 + 페인트 전 인라인 스크립트 (테마 · lang)
 │   │   ├── use-modal-overlay.ts    ← 모바일 모달 훅 (포커스 트랩·Escape·포커스 복귀)
 │   │   ├── url-utils.ts            ← isSafeUrl() 공유 유틸 (XSS 방지)
 │   │   ├── resume/                 ← ★ 이력서 도메인 (정본 · 렌더링 · 채점)
@@ -139,18 +143,22 @@
 │   │       ├── routing.ts          ← 의도 → 시작 에이전트 결정
 │   │       ├── context.ts          ← AppContext (이력서 정본 + locale + emitted)
 │   │       ├── definitions.ts      ← 6개 에이전트 (bottom-up, 동적 instructions)
-│   │       ├── openai-client.ts    ← ⚠️ server-only: 재시도·타임아웃·파라미터 자가복구
+│   │       ├── openai-client.ts    ← ⚠️ server-only: 도구의 원시 호출. 재시도·타임아웃·파라미터 자가복구
+│   │       ├── llm-config.ts       ← 모델 공급자 설정 (openai 기본 · meta). 호출 시점에 env 읽음
+│   │       ├── runner.ts           ← ⚠️ server-only: 공급자에 묶인 Agents SDK Runner (설정마다 하나)
 │   │       ├── sanitize.ts         ← 울타리(fence)·마커 접기·inlineValue (인젝션 방어)
 │   │       ├── fabrication.ts      ← 날조 수치 검출 (improve_bullets·report_match 공용)
-│   │       ├── model-config.ts     ← MODEL_CONFIG (환경변수 재정의 가능)
+│   │       ├── model-config.ts     ← MODEL_CONFIG (llm-config 를 읽는 getter)
 │   │       ├── index.ts            ← re-export + getAgentByName
 │   │       └── tools/
 │   │           ├── resume-tools.ts   ← ⚠️ server-only: 이력서 부분 패치 도구 8개
 │   │           └── analysis-tools.ts ← ⚠️ server-only: import/ATS/jobs/match 리포트
 │   └── components/
 │       ├── pdf-loader.ts           ← pdfjs-dist 동적 로드
+│       ├── landing/                ← 랜딩 섹션들 + ResumeMorph(히어로 카드) · AmbientVideo · hooks(useInView · useCenterIndex) · media.ts
 │       ├── chat/
-│       │   ├── ChatInterface.tsx    ← 메인 채팅 UI (SSE 소비, 이력서 패널 통합)
+│       │   ├── ChatInterface.tsx    ← 메인 채팅 UI (SSE 소비, 이력서 패널 통합, AI 닫히면 입력 잠금)
+│       │   ├── AccessNotice.tsx     ← AI 비공개 · 초대 안내와 초대 코드 입력
 │       │   ├── MessageBubble.tsx    ← react-markdown 렌더링 + 스트리밍 커서
 │       │   └── AgentStatusPanel.tsx ← 사이드바 에이전트 상태 표시
 │       ├── resume/
@@ -160,14 +168,16 @@
 │       ├── jobs/
 │       │   └── JobCard.tsx          ← 채용공고 카드 (report_jobs 도구가 데이터 공급)
 │       └── ui/
-│           └── Toast.tsx            ← 토스트 알림
-├── public/
-├── .env.local                      ← OPENAI_API_KEY
+│           ├── Toast.tsx            ← 토스트 알림
+│           └── BrandMark.tsx        ← 브랜드 마크 (인라인 SVG, 파비콘과 같은 그림)
+├── public/media/                   ← 랜딩 영상 · 그림 (출처와 인코딩은 scripts/media/README.md)
+├── .env.local                      ← OPENAI_API_KEY (+ 로컬 검증용 AGENT_ACCESS=open)
 ├── next.config.ts
 ├── tsconfig.json
 ├── eslint.config.mjs
 ├── postcss.config.mjs
 ├── scripts/verify/                 ← 실브라우저·workerd 검증 하네스 4종 (자체 README 참고)
+├── scripts/media/README.md         ← 랜딩 미디어 출처 · 프롬프트 · ffmpeg 명령
 ├── wrangler.toml                   ← Cloudflare Workers 배포 설정 (레이트리미터 바인딩 포함)
 ├── open-next.config.ts             ← OpenNext 어댑터 설정
 ├── LICENSE                         ← MIT 라이선스
@@ -178,7 +188,7 @@
 
 ### 1. server-only 순환 참조 방지
 
-- `lib/agents/tools/*`, `openai-client.ts`, `lib/rate-limit.ts` 첫 줄에 `import 'server-only'`
+- `lib/agents/tools/*`, `openai-client.ts`, `runner.ts`, `lib/rate-limit.ts`, `lib/access.ts` 첫 줄에 `import 'server-only'`
 - `index.ts`는 이들을 transitively import → **client 컴포넌트에서 import 금지**
 - **client 컴포넌트**에서 에이전트 이름이 필요하면 → `@/lib/agents/constants`
 - **테스트 가능한 순수 로직**은 별도 파일로 분리 (`intent.ts`가 그 예):
@@ -299,14 +309,27 @@ SDK의 해법인 `handoff({ inputFilter })`는 로컬 상태만 고칠 수 있�
 
 ```typescript
 export const MODEL_CONFIG = {
-  fast: envModel('OPENAI_MODEL_FAST', 'gpt-5.4-mini'),      // 현재 미사용. 비용 레버로 유지
-  standard: envModel('OPENAI_MODEL_STANDARD', 'gpt-5.5'),   // 에이전트 추론, 분석, 파싱, 불릿 개선
-} as const;
+  get standard() { return getLlmConfig().models.standard; }, // 에이전트 추론, 분석, 파싱, 불릿 개선
+  get fast() { return getLlmConfig().models.fast; },         // 현재 미사용. 비용 레버로 유지
+};
 ```
 
-기본값 두 개는 2026-07-20에 `npm run check:models`로 **실제 추론 호출까지**
+공급자와 모델은 `llm-config.ts` 가 정합니다(2026-11-15). 두 공급자 모두 OpenAI 호환 API 라
+base URL · 키 · 모델 이름만 바뀝니다.
+
+| `LLM_PROVIDER` | 키 | standard / fast | 추론 강도 |
+|---|---|---|---|
+| `openai` (기본) | `OPENAI_API_KEY` | `gpt-5.5` / `gpt-5.4-mini` | 공급자 기본값 |
+| `meta` | `META_API_KEY` | `muse-spark-1.3` / 같음 | 에이전트 루프 `low` · 도구 원시 호출 `minimal` |
+
+재정의는 `LLM_MODEL_STANDARD` · `LLM_MODEL_FAST` · `LLM_REASONING_EFFORT` (openai 는 예전
+`OPENAI_MODEL_*` 도 읽음). 에이전트 실행은 `getRunner()` 로만 합니다. SDK 전역 `run()` 은
+기본 OpenAI 공급자를 쓰므로 공급자 설정을 건너뜁니다.
+
+OpenAI 기본값 두 개는 2026-07-20에 `npm run check:models`로 **실제 추론 호출까지**
 검증했습니다. 모델을 바꾸면 같은 스크립트로 다시 확인하세요 (실과금).
-대안 목록은 `KNOWN_MODELS`에 있습니다.
+대안 목록은 `KNOWN_MODELS`에 있습니다. Meta 호환 실측(스트리밍 · 함수 도구 · 핸드오프 ·
+웹 검색 · 응답 체인)은 `llm-config.ts` 머리말과 TECHNICAL.md §3 에 있습니다.
 
 ## API 스펙
 
@@ -322,9 +345,9 @@ interface AgentRequest {
   sessionId: string;
   resumeText?: string;        // 프론트에서 PDF 텍스트 추출 후 전달
   resumeDoc?: ResumeDocument; // 클라이언트가 보관 중인 이력서 정본 (매 턴 왕복)
-  lastResponseId?: string;    // 이전 턴의 OpenAI response ID (대화 체인용)
+  lastResponseId?: string;    // 이전 턴의 response ID (공급자 쪽 대화 체인용)
   activeAgentName?: string;   // 현재 활성 에이전트 이름 (다음 턴 시작점)
-  language?: 'ko' | 'en';    // 응답 언어 설정
+  language?: 'ko' | 'en';    // 응답 언어 설정 (없으면 'en')
 }
 ```
 
@@ -352,6 +375,20 @@ interface AgentResponse {
 
 클라이언트는 `lib/agent-client.ts`의 `streamAgent()`로 소비합니다
 (`EventSource`는 GET만 지원해서 직접 파싱합니다).
+
+### AI 사용 스위치 (`lib/access.ts`, 2026-11-15)
+
+모델 호출은 운영자 키로 과금되므로 **기본은 닫힘**입니다. `AGENT_ACCESS` 가 정확히
+`open` 이나 `invite` 일 때만 엽니다(빠지거나 오타면 닫힘).
+
+- `closed`: POST 를 503 `AGENT_CLOSED` 로 거절
+- `invite`: `x-invite-code` 헤더가 `AGENT_INVITE_CODE`(공백 없는 ASCII 12자 이상, 상수 시간 비교)와 같을 때만 허용, 아니면 403 `INVITE_REQUIRED`
+- `open`: 누구나 (레이트 리밋 등 다른 상한은 그대로)
+
+검사는 레이트 리밋 바로 뒤, 본문을 읽기 전에 하므로 거절된 요청은 모델에 닿지 않습니다.
+`GET /api/agent` 는 `{ access }` 만 돌려주고(no-store, 모델 호출 없음) 랜딩 배지와
+채팅 입력창 잠금이 이 값을 씁니다. 바꾸려면 `npx wrangler secret put AGENT_ACCESS`,
+재배포 없이 다음 요청부터 적용됩니다.
 
 ### 요청 제한
 
@@ -436,7 +473,8 @@ interface ResumeDocument {
 - **아이콘**: lucide-react
 - **애니메이션**: Tailwind transition/animate만 (framer-motion X)
 - **감성**: 미니멀 AI SaaS, 전문적이면서 깔끔
-- **다국어**: ko (기본), en 지원: src/lib/i18n.ts
+- **다국어**: en (기본, 접두사 없음) · ko (`/ko` 접두사). 문구는 src/lib/i18n.ts, 주소 규칙은
+  src/lib/locale-path.ts. 내부 링크는 `useLanguage().href("/agent")` 처럼 만들고 경로를 직접 쓰지 않는다
 
 ## 작업 경계
 
@@ -521,12 +559,13 @@ OpenNext는 빌드 시점에 `.env*`를 읽어 `.open-next/cloudflare/next-env.m
 
 `scripts/cf-build.mjs`가 빌드 동안 `.env*` 4종(`.env`, `.env.production`,
 `.env.local`, `.env.production.local`)을 잠시 치우고, 끝난 뒤 번들에 시크릿이
-없는지 검증합니다. 발견되면 빌드를 실패시킵니다.
+없는지 검증합니다. 발견되면 빌드를 실패시킵니다. `AGENT_ACCESS` 가 구워져도 실패시킵니다
+(런타임 시크릿이 없을 때 구워진 `open` 이 이어받아 닫힘 기본값이 무너지기 때문).
 
 ## 검증 방법
 
 ```bash
-npm run check          # typecheck + vitest 334개 + next build (webpack)
+npm run check          # typecheck + vitest 356개 + next build (webpack)
 npm run verify:local   # cf:preview 대상 4종 하네스 (browser 16 / a11y 21 / checkmarks 7 / e2e 33)
 npm run verify:prod    # 프로덕션 a11y + e2e (실과금, 배포 후 1회)
 npm run check:models   # 설정된 모델이 실제로 호출되는지 확인 (실과금)

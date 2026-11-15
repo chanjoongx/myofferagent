@@ -52,14 +52,76 @@ function dispatch(event: AgentStreamEvent, h: StreamHandlers): void {
   }
 }
 
+/* ────────────────────────────────────────────
+   AI 사용 상태 · 초대 코드
+   서버(`lib/access.ts`)가 최종 판정하고, 여기 값은 화면을 미리 잠그는 데만 씁니다.
+   ──────────────────────────────────────────── */
+
+export type AgentAccessState = 'closed' | 'invite' | 'open' | 'unknown';
+
+const INVITE_STORAGE_KEY = 'moa-invite-code';
+
+/**
+ * 초대 코드는 `x-invite-code` 헤더로 보내므로 공백 없는 ASCII(영문 · 숫자 · 기호)만 됩니다.
+ * 한글이나 둥근 따옴표가 섞이면 fetch 가 요청을 보내기 전에 예외를 내고, 서버가 403 을 줄 일도
+ * 없어 저장된 코드가 지워지지 않습니다. 그래서 저장 전에 거르고, 이미 저장된 값도 다시 봅니다.
+ */
+export function isInviteCodeShape(code: string): boolean {
+  return /^[\x21-\x7E]{1,256}$/.test(code);
+}
+
+/** 저장소가 막힌 브라우저에서도 이번 탭 동안은 코드를 쓸 수 있게 메모리에도 둡니다 */
+let inviteInMemory: string | null = null;
+
+export function getInviteCode(): string | null {
+  try {
+    const stored = localStorage.getItem(INVITE_STORAGE_KEY);
+    if (stored && !isInviteCodeShape(stored)) {
+      localStorage.removeItem(INVITE_STORAGE_KEY);
+      return inviteInMemory;
+    }
+    return stored ?? inviteInMemory;
+  } catch {
+    return inviteInMemory;
+  }
+}
+
+export function setInviteCode(code: string | null): void {
+  inviteInMemory = code && isInviteCodeShape(code) ? code : null;
+  try {
+    if (code && isInviteCodeShape(code)) localStorage.setItem(INVITE_STORAGE_KEY, code);
+    else localStorage.removeItem(INVITE_STORAGE_KEY);
+  } catch {
+    /* 저장소가 막힌 브라우저: 이번 탭에서만 못 씀 */
+  }
+}
+
+/** 실패하면 'unknown'. 그때는 화면을 잠그지 않고 서버 판정에 맡깁니다. */
+export async function fetchAgentAccess(signal?: AbortSignal): Promise<AgentAccessState> {
+  try {
+    const res = await fetch('/api/agent', { method: 'GET', cache: 'no-store', signal });
+    if (!res.ok) return 'unknown';
+    const data = (await res.json()) as { access?: string };
+    return data.access === 'open' || data.access === 'invite' || data.access === 'closed'
+      ? data.access
+      : 'unknown';
+  } catch {
+    return 'unknown';
+  }
+}
+
 export async function streamAgent(
   body: AgentRequest,
   handlers: StreamHandlers,
   signal?: AbortSignal,
 ): Promise<void> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  const invite = getInviteCode();
+  if (invite) headers['x-invite-code'] = invite;
+
   const res = await fetch('/api/agent', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers,
     body: JSON.stringify(body),
     signal,
   });

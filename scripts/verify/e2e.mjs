@@ -5,8 +5,14 @@
  *   node e2e.mjs <baseUrl> <scenario>
  */
 
+import { prepareAgentAccess } from './access.mjs';
+
 const BASE = process.argv[2] || 'http://localhost:3200';
 const SCENARIO = process.argv[3] || 'all';
+
+// AI 가 닫혀 있으면 막힘만 확인하고 시나리오를 건너뜁니다 (access.mjs)
+const ACCESS = await prepareAgentAccess(BASE, 'e2e');
+const ACCESS_HEADERS = ACCESS.headers;
 
 const c = {
   dim: (s) => `\x1b[2m${s}\x1b[0m`,
@@ -31,7 +37,7 @@ async function turn(state, message, opts = {}) {
   const started = Date.now();
   const res = await fetch(`${BASE}/api/agent`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...ACCESS_HEADERS },
     body: JSON.stringify(body),
   });
 
@@ -273,7 +279,8 @@ const run = {
   injection: scenarioInjection,
 };
 
-const toRun = SCENARIO === 'all' ? Object.keys(run) : [SCENARIO];
+if (ACCESS.probe) check(ACCESS.probe.name, ACCESS.probe.pass, ACCESS.probe.detail);
+const toRun = ACCESS.skip ? [] : SCENARIO === 'all' ? Object.keys(run) : [SCENARIO];
 
 for (const name of toRun) {
   try {
@@ -291,4 +298,5 @@ if (failed.length) {
   console.log(c.r('\n실패 항목:'));
   for (const f of failed) console.log(`  · ${f.name}${f.detail ? c.dim(' — ' + f.detail) : ''}`);
 }
-process.exit(failed.length ? 1 : 0);
+// process.exit() 는 쓰지 않습니다 (access.mjs 머리말)
+process.exitCode = failed.length ? 1 : 0;

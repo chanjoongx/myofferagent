@@ -39,6 +39,20 @@ node scripts/verify/e2e.mjs              http://localhost:8787 all   # 시나리
 
 - **`e2e.mjs`와 `verify-checkmarks.mjs`는 실제 모델을 호출합니다.** 개인 OpenAI 키에
   과금됩니다. 하네스를 고치는 중이면 시나리오 하나만 지정해 반복하세요.
+- 이 둘은 먼저 `GET /api/agent` 로 AI 사용 상태를 봅니다(`access.mjs`, 2026-11-15).
+  `closed` 이거나 `invite` 인데 하네스 쪽 환경변수 `AGENT_INVITE_CODE` 가 없으면,
+  POST 가 기대한 코드(503 `AGENT_CLOSED` · 403 `INVITE_REQUIRED`)로 막히는지 한 건만
+  확인하고(모델 호출 없음) 시나리오는 건너뜁니다. 코드가 있으면 `x-invite-code` 로
+  붙여 그대로 돌립니다. 그래서 AI 가 닫힌 프로덕션에서 `verify:prod` 의 e2e 는 1/1 로 끝납니다.
+- 로컬 workerd 에서 전부 돌리려면 `.env.local` 에 `AGENT_ACCESS=open` 이 있어야 합니다
+  (`wrangler dev` 가 `.env.local` 을 읽습니다). 없으면 기본값 closed 라 위처럼 건너뜁니다.
+  `browser.mjs` 와 `verify-a11y.mjs` 는 모델을 부르지 않아 상태와 상관없이 돕니다
+  (2026-11-15 closed 서버에서 browser 16/16 확인).
+- 하네스에서 fetch 를 쓴 뒤 `process.exit()` 를 부르지 않습니다. 이 컴퓨터의 Node 24.13
+  (Windows)은 그때 libuv 단언(`UV_HANDLE_CLOSING`)으로 죽고 종료 코드가 127 이 되어
+  `verify:local` 의 `&&` 사슬이 끊깁니다. `process.exitCode` 를 쓰세요.
+- `browser.mjs` 와 `verify-a11y.mjs` 는 한국어 문구로 화면을 찾으므로 `/ko/agent` 를 엽니다
+  (2026-11-16 부터 `/agent` 는 영어). 언어는 주소로 정해져 localStorage 를 건드리지 않습니다.
 - `browser.mjs`는 세 번째 인자로 픽스처 디렉터리가 필요합니다(`fixture-resume.html`을
   읽고 `fixture-resume.pdf`를 생성). 위 예시처럼 `scripts/verify`를 넘기세요.
 - 색상 대비는 `oklch()`로 계산되어 나오므로 문자열 파싱이 아니라 1×1 캔버스에 칠해

@@ -23,13 +23,16 @@ try {
   };
 }
 
-import { run, setTracingDisabled, type AgentInputItem } from '@openai/agents';
+import { setTracingDisabled, type AgentInputItem } from '@openai/agents';
 
 import { createContext } from '@/lib/agents/context';
+import { getRunner, LlmConfigError } from '@/lib/agents/runner';
+import { getLlmConfig } from '@/lib/agents/llm-config';
 import { routeIntent } from '@/lib/agents/routing';
 import { fence } from '@/lib/agents/sanitize';
 import { coerceResume } from '@/lib/resume/schema';
 import { checkRateLimit } from '@/lib/rate-limit';
+import { checkAgentAccess, getAgentAccess } from '@/lib/access';
 import type {
   AgentRequest,
   AgentResponse,
@@ -113,6 +116,17 @@ function errorResponse(message: string, status: number): Response {
 }
 
 /* ────────────────────────────────────────────
+   GET: AI 사용 상태 (화면이 입력창을 잠글지 정하는 데 씀, 비용 없음)
+   ──────────────────────────────────────────── */
+
+export function GET(): Response {
+  return Response.json(
+    { access: getAgentAccess() },
+    { headers: { 'Cache-Control': 'no-store' } },
+  );
+}
+
+/* ────────────────────────────────────────────
    POST
    ──────────────────────────────────────────── */
 
@@ -124,11 +138,18 @@ export async function POST(req: Request): Promise<Response> {
     req.headers.get('x-real-ip') ||
     'unknown';
 
-  let language: 'ko' | 'en' = 'ko';
+  let language: 'ko' | 'en' = 'en';
 
   try {
     if (await checkRateLimit(clientIp)) {
       return errorResponse('Too many requests', 429);
+    }
+
+    /* AI 사용 스위치. 레이트 리밋 뒤에 두어 초대 코드 추측도 분당 20회로 묶이고,
+     * 본문을 읽기 전에 거절해 닫힌 동안에는 어떤 비용도 생기지 않습니다. */
+    const denial = checkAgentAccess(req);
+    if (denial) {
+      return errorResponse(denial, denial === 'AGENT_CLOSED' ? 503 : 403);
     }
 
     /* ── 본문 크기 ──
@@ -180,7 +201,7 @@ export async function POST(req: Request): Promise<Response> {
     }
     const messages = dropFrom > 0 ? clampedMessages.slice(dropFrom) : clampedMessages;
 
-    language = body.language && VALID_LANGUAGES.has(body.language) ? body.language : 'ko';
+    language = body.language && VALID_LANGUAGES.has(body.language) ? body.language : 'en';
 
     const resumeText =
       typeof body.resumeText === 'string' && body.resumeText.trim().length >= MIN_RESUME_LENGTH
@@ -257,13 +278,14 @@ export async function POST(req: Request): Promise<Response> {
     const safeSession = String(body.sessionId ?? '').replace(/[\r\n]+/g, ' ').slice(0, 64);
     console.log(
       `[POST /api/agent] session=${safeSession} agent=${startAgent.name} ` +
-        `chained=${!!body.lastResponseId} items=${inputItems.length} locale=${language}`,
+        `chained=${!!body.lastResponseId} items=${inputItems.length} locale=${language} ` +
+        `provider=${getLlmConfig().provider}`,
     );
 
     /* ── 스트리밍 실행 ──
      * `signal`을 넘겨야 사용자가 중지를 눌렀을 때 에이전트 루프와 OpenAI 요청이
      * 실제로 끊깁니다. 없으면 화면만 멈추고 서버는 끝까지 돌며 토큰을 태웁니다. */
-    const streamed = await run(startAgent, inputItems, {
+    const streamed = await getRunner().run(startAgent, inputItems, {
       context: ctx,
       stream: true,
       maxTurns: MAX_TURNS,
@@ -461,7 +483,9 @@ export async function POST(req: Request): Promise<Response> {
     return new Response(encoderStream, { headers: SSE_HEADERS });
   } catch (err) {
     const name = err instanceof Error ? err.name : 'Error';
-    console.error(`[POST /api/agent] 오류: ${name}`);
+    // 키가 없는 것 같은 설정 오류는 사용자 입력이 없으니 메시지까지 남깁니다
+    const detail = err instanceof LlmConfigError ? `: ${err.message}` : '';
+    console.error(`[POST /api/agent] 오류: ${name}${detail}`);
     return errorResponse(
       language === 'en'
         ? 'An unexpected error occurred. Please try again.'

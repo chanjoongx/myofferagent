@@ -17,11 +17,12 @@ import 'server-only';
  */
 
 import type { z } from 'zod';
+import { getLlmConfig, type ReasoningEffort } from './llm-config';
 
 const MAX_RETRIES = 2;
 const RETRY_BASE_MS = 800;
 const REQUEST_TIMEOUT_MS = 45_000;
-const API_URL = 'https://api.openai.com/v1/chat/completions';
+/* 주소와 키는 공급자 설정(llm-config.ts)에서 호출마다 읽습니다. */
 
 export interface CallOptions {
   model: string;
@@ -87,7 +88,7 @@ function backoffMs(attempt: number, retryAfter?: string | null): number {
  *
  * 그래서 **명시적 허용 목록**만 제거합니다.
  */
-const REMOVABLE_PARAMS = ['temperature', 'max_completion_tokens', 'response_format'] as const;
+const REMOVABLE_PARAMS = ['temperature', 'max_completion_tokens', 'response_format', 'reasoning_effort'] as const;
 type RemovableParam = (typeof REMOVABLE_PARAMS)[number];
 
 /** 모델이 지원하지 않는다고 밝힌 파라미터가 제거 가능한 것인지 판별 */
@@ -107,6 +108,8 @@ interface RequestBody {
   temperature?: number;
   max_completion_tokens?: number;
   response_format?: { type: 'json_object' };
+  /** Meta(muse-spark)는 이게 없으면 추론 토큰이 출력 한도를 먼저 다 씁니다 */
+  reasoning_effort?: ReasoningEffort;
 }
 
 /**
@@ -117,8 +120,10 @@ export async function callText(
   userMessage: string,
   options: CallOptions,
 ): Promise<string> {
-  const apiKey = process.env.OPENAI_API_KEY;
-  if (!apiKey) throw new Error('OPENAI_API_KEY가 설정되지 않았습니다');
+  const llm = getLlmConfig();
+  const apiKey = llm.apiKey;
+  if (!apiKey) throw new Error(`${llm.apiKeyEnv}가 설정되지 않았습니다`);
+  const apiUrl = `${llm.baseURL}/chat/completions`;
 
   const body: RequestBody = {
     model: options.model,
@@ -130,6 +135,7 @@ export async function callText(
   if (options.temperature != null) body.temperature = options.temperature;
   if (options.maxTokens != null) body.max_completion_tokens = options.maxTokens;
   if (options.json) body.response_format = { type: 'json_object' };
+  if (llm.rawReasoning) body.reasoning_effort = llm.rawReasoning;
 
   let lastError: Error = new Error('OpenAI 호출 실패');
   // 파라미터 제거 재시도는 재시도 횟수를 소모하지 않으므로 **별도 상한**을 둡니다.
@@ -144,7 +150,7 @@ export async function callText(
       : timeout;
 
     try {
-      const res = await fetch(API_URL, {
+      const res = await fetch(apiUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
         body: JSON.stringify(body),
@@ -153,9 +159,14 @@ export async function callText(
 
       if (res.ok) {
         const data = (await res.json()) as {
-          choices?: Array<{ message?: { content?: string } }>;
+          choices?: Array<{ message?: { content?: string | null }; finish_reason?: string }>;
         };
         const content = data.choices?.[0]?.message?.content;
+        /* 출력 한도에 걸려 본문 없이 끝난 경우: 같은 요청을 다시 보내도 같은 결과라
+         * 재시도하지 않고 바로 알립니다 (Meta 실측: 추론 토큰이 한도를 먼저 씀). */
+        if (!content && data.choices?.[0]?.finish_reason === 'length') {
+          throw new OpenAIError('출력 한도에 걸려 본문 없이 끝났습니다 (max_completion_tokens)', 200, 'length');
+        }
         if (typeof content !== 'string' || content.length === 0) {
           throw new Error('OpenAI 응답에 content가 없습니다');
         }

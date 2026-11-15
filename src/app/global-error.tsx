@@ -14,19 +14,17 @@
  *  - Tailwind 클래스 없음 (CSS가 로드되지 않았을 수 있습니다 — 인라인 스타일)
  *  - 아이콘 라이브러리 없음 (인라인 SVG)
  *
- * 언어만은 prefs-store에서 읽습니다. 프로바이더가 아니라 컨텍스트 없는
- * 순수 모듈이라 레이아웃이 죽어도 멀쩡하고, 덕분에 오류 화면도
- * 사용자가 고른 언어로 나옵니다.
+ * 언어는 주소에서 직접 읽습니다(`locale-path.ts`, 컨텍스트 없는 순수 함수). 레이아웃이
+ * 죽어도 멀쩡해서 오류 화면도 `/ko` 에서는 한국어로 나옵니다.
  *
  * `<html>`과 `<body>`를 직접 렌더해야 합니다. 죽은 레이아웃을 대체하기 때문입니다.
  */
 
 import { useEffect, useSyncExternalStore } from "react";
-import {
-  subscribeLocale,
-  getLocaleSnapshot,
-  getLocaleServerSnapshot,
-} from "@/lib/prefs-store";
+import { DEFAULT_LOCALE, localeFromPath } from "@/lib/locale-path";
+
+/* 주소는 이 화면이 떠 있는 동안 바뀌지 않으므로 구독할 것이 없습니다 */
+const noSubscribe = () => () => {};
 
 const COPY = {
   ko: {
@@ -48,12 +46,12 @@ export default function GlobalError({
   error: Error & { digest?: string };
   reset: () => void;
 }) {
-  /* 서버 스냅샷은 'ko'(앱 기본값)로 고정됩니다. 오류 화면에서 하이드레이션
+  /* 서버 스냅샷은 기본 언어(영어)로 고정합니다. 오류 화면에서 하이드레이션
    * 불일치까지 내면 화면 자체를 못 띄우게 되므로 여기가 특히 중요합니다. */
   const lang = useSyncExternalStore(
-    subscribeLocale,
-    getLocaleSnapshot,
-    getLocaleServerSnapshot,
+    noSubscribe,
+    () => localeFromPath(window.location.pathname),
+    () => DEFAULT_LOCALE,
   );
 
   useEffect(() => {

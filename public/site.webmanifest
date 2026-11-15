@@ -5,12 +5,10 @@
   "start_url": "/agent",
   "display": "standalone",
   "background_color": "#0a0a0f",
-  "theme_color": "#14b8a6",
+  "theme_color": "#0a0a0f",
   "icons": [
-    {
-      "src": "/brand/favicon.svg",
-      "type": "image/svg+xml",
-      "sizes": "any"
-    }
+    { "src": "/brand/icon-192.png", "type": "image/png", "sizes": "192x192" },
+    { "src": "/brand/icon-512.png", "type": "image/png", "sizes": "512x512" },
+    { "src": "/brand/favicon.svg", "type": "image/svg+xml", "sizes": "any" }
   ]
 }

@@ -167,7 +167,7 @@ leaving the chat.
 
 ## Verification
 
-`npm run check` runs typecheck, 372 unit tests, and the production build. Because none of
+`npm run check` runs typecheck, 373 unit tests, and the production build. Because none of
 that exercises the real Workers runtime, `scripts/verify/` adds four harnesses that run
 against a real browser and a real workerd:
 

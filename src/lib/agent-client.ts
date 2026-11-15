@@ -160,11 +160,12 @@ export async function streamAgent(
   handlers: StreamHandlers,
   signal?: AbortSignal,
 ): Promise<void> {
-  const apiKey = getUserApiKey();
-  const inviteCode = apiKey ? null : getInviteCode();
+  /* 방문자 키는 부르는 쪽이 body.apiKey 로 넘깁니다(서버가 BYOK 를 받는다고 알린 뒤에만).
+   * 여기서 저장소를 직접 읽으면 상태 조회가 실패했거나 BYOK 가 꺼졌을 때도, 화면에
+   * "키 사용 중" 이 없는데 탭에 남은 키가 나갑니다. */
+  const inviteCode = body.apiKey ? null : getInviteCode();
   const payload: AgentRequest = {
     ...body,
-    ...(apiKey ? { apiKey } : {}),
     ...(inviteCode ? { inviteCode } : {}),
   };
 

@@ -586,6 +586,7 @@ export default function ChatInterface() {
             ...(attachedResumeText ? { resumeText: attachedResumeText } : {}),
             ...(lastResponseId ? { lastResponseId } : {}),
             ...(currentAgent ? { activeAgentName: currentAgent } : {}),
+            ...(usingOwnKey && userKey ? { apiKey: userKey } : {}),
             language: locale,
           },
           {
@@ -708,7 +709,7 @@ export default function ChatInterface() {
         requestAnimationFrame(() => textareaRef.current?.focus());
       }
     },
-    [messages, currentAgent, lastResponseId, locale, t, resume, handleAgentSwitch, flushDeltas, updateMessage, endStreaming, forgetUserKey],
+    [messages, currentAgent, lastResponseId, locale, t, resume, handleAgentSwitch, flushDeltas, updateMessage, endStreaming, forgetUserKey, usingOwnKey, userKey],
   );
 
   const sendMessage = useCallback(() => {
@@ -915,6 +916,7 @@ export default function ChatInterface() {
               onInvite={(code) => {
                 setInviteCode(code);
                 setHasInvite(true);
+                setLastResponseId(null);
                 requestAnimationFrame(() => textareaRef.current?.focus());
               }}
               onKey={(key) => {
@@ -932,7 +934,9 @@ export default function ChatInterface() {
               <button
                 type="button"
                 onClick={forgetUserKey}
-                className="min-h-6 rounded px-1 underline-offset-2 hover:text-accent hover:underline"
+                // 응답 중에 지우면 뒤이어 오는 done 이 지운 키 쪽 대화 사슬을 다시 넣습니다.
+                disabled={isLoading}
+                className="min-h-6 rounded px-1 underline-offset-2 hover:text-accent hover:underline disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:text-text-secondary disabled:hover:no-underline"
               >
                 {t("access.removeKey")}
               </button>

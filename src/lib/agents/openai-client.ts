@@ -17,7 +17,7 @@ import 'server-only';
  */
 
 import type { z } from 'zod';
-import { getLlmConfig, type LlmConfig, type ReasoningEffort } from './llm-config';
+import type { LlmConfig, ReasoningEffort } from './llm-config';
 
 const MAX_RETRIES = 2;
 const RETRY_BASE_MS = 800;
@@ -27,7 +27,7 @@ const REQUEST_TIMEOUT_MS = 45_000;
 export interface CallOptions {
   /** 비우면 공급자 설정(llm, 없으면 환경)의 standard 모델 */
   model?: string;
-  /** 요청별 공급자 설정(방문자 키 등). 비우면 환경에서 읽습니다 */
+  /** 요청별 공급자 설정(방문자 키 또는 운영자). 없으면 호출하지 않고 오류를 냅니다 */
   llm?: LlmConfig;
   /** 생성 다양성. 신형 추론 모델은 거부할 수 있어 기본은 미전송입니다. */
   temperature?: number;
@@ -123,7 +123,10 @@ export async function callText(
   userMessage: string,
   options: CallOptions,
 ): Promise<string> {
-  const llm = options.llm ?? getLlmConfig();
+  /* 환경으로 되돌아가지 않습니다. 설정이 빠진 호출(실행 컨텍스트를 잃은 도구 등)이
+   * 방문자 요청 안에서 운영자 키로 과금되거나, 닫아 둔 운영자 키를 쓰면 안 됩니다. */
+  const llm = options.llm;
+  if (!llm) throw new Error('LLM 설정이 없습니다: 요청의 공급자 설정 없이 모델을 부르지 않습니다');
   const model = options.model ?? llm.models.standard;
   const apiKey = llm.apiKey;
   if (!apiKey) throw new Error(`${llm.apiKeyEnv}가 설정되지 않았습니다`);

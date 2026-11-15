@@ -84,6 +84,8 @@ export function createContext(init: {
  * 컨텍스트가 없으면 임시 객체를 만들어 크래시는 피하지만, 그 경우 도구의 이력서
  * 수정은 **아무도 읽지 않는 객체로 사라집니다.** 조용히 넘어가면 원인을 찾기
  * 어려우므로 반드시 로그를 남깁니다 (정상 경로에서는 절대 찍히지 않습니다).
+ * 임시 객체에는 공급자 설정(llm)이 없어서 그 도구의 모델 호출은 오류로 끝납니다
+ * (`callText` 는 환경의 운영자 키로 되돌아가지 않습니다).
  */
 export function ctxOf(runContext: { context?: AppContext } | undefined): AppContext {
   if (!runContext?.context) {

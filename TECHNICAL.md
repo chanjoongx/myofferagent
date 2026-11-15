@@ -115,7 +115,7 @@ Application Writer back to Job Scout). Cycles are fine; `maxTurns: 20` bounds an
 | DOCX | `docx` 9.x | dynamic import, only loaded on DOCX export |
 | Markdown render | `react-markdown` + `remark-gfm` | raw HTML stays escaped, images never rendered |
 | Hosting | Cloudflare Workers | `@opennextjs/cloudflare` 1.20 + wrangler 4 |
-| Tests | vitest (372 unit tests) + 4 Playwright/live harnesses | see [Verification](#12-verification) |
+| Tests | vitest (373 unit tests) + 4 Playwright/live harnesses | see [Verification](#12-verification) |
 
 Model provider (`src/lib/agents/llm-config.ts`, read from the environment on every
 request). Both providers speak the OpenAI API, so only the base URL, key, and model names
@@ -283,8 +283,10 @@ it on.
 - The key must match `^sk-[A-Za-z0-9_-]{20,300}$` (`400 KEY_INVALID` otherwise). The
   browser checks the same shape before storing it.
 - The browser keeps it in `sessionStorage` (`moa-openai-key`), so it is gone when the
-  tab closes, and sends it in the body of each chat request. It never goes in a header,
-  because Workers Logs records header values.
+  tab closes. The chat sends it in the body of a request only after `GET /api/agent`
+  has reported `byok: true`; if that lookup failed or BYOK is off, the stored key stays
+  in the tab and nothing is billed to it. It never goes in a header, because Workers
+  Logs records header values.
 - `getLlmConfig(env, apiKey)` builds a per-request configuration: provider OpenAI, the
   OpenAI default models, and the `LLM_MODEL_*` / `LLM_REASONING_EFFORT` overrides only
   when the operator's own provider is OpenAI too (Meta model names would not exist on
@@ -298,8 +300,9 @@ it on.
   like `sk-...` or `Bearer ...`. The start-of-run log records only `key=user|operator`.
 - OpenAI bills the visitor's key for every call in the run, hosted web searches
   included. The response chain (`lastResponseId`) lives in the key owner's OpenAI
-  project, so the app drops it when the key changes and sends the visible history
-  instead.
+  project, so the app drops it when the key or invite code changes and sends the
+  visible history instead. The remove-key button is disabled while a reply streams,
+  because the closing `done` event would otherwise restore the removed key's chain.
 
 Visitors still trust the deployed worker with the key for the length of a request. The
 code that handles it is in this repository, and anyone who would rather not send a key
@@ -407,8 +410,10 @@ parameter self-repair (`temperature`, `max_completion_tokens`, `response_format`
 `reasoning_effort` only), and one schema-repair retry where the Zod issues are appended
 to the prompt.
 
-The endpoint (`${baseURL}/chat/completions`) and key come from `getLlmConfig()` on
-every call. When the provider sets a raw reasoning effort (Meta: `minimal`) it is sent
+The endpoint (`${baseURL}/chat/completions`) and key come from the request's
+`LlmConfig`, which the tools pass as `ctx.llm`. A call without one throws instead of
+reading the environment, so a tool that lost its run context can never bill the
+operator's key during a visitor's request. When the provider sets a raw reasoning effort (Meta: `minimal`) it is sent
 as `reasoning_effort`. An empty reply that ended on `finish_reason: "length"` throws
 at once instead of retrying, because the same budget would fail the same way.
 
@@ -504,10 +509,13 @@ scripted demo window (captioned as an example), open source, final CTA.
 - The nav logo scrolls back to the top when the landing is already open (Next does
   nothing for a link to the current URL) and drops any `#section` hash. Modified
   clicks still open a new tab.
-- Performance rules from the 2026-11-16 device audit. On the same machine, in headless
-  Chromium with a phone profile at 4x CPU, scrolling the landing went from 31 to 42 fps
-  and style recalculation during the scroll from 2.6 s to 0.9 s; on desktop, 37 to
-  54 fps. The LCP element moved from the late notice line to the headline.
+- Performance rules from the 2026-11-16 device audit. Measured on production before and
+  after the fix, from one machine in headless Chromium: with a phone profile at 4x CPU,
+  LCP went from 7.1 s to 1.8 s, scrolling from 31 to 42 fps, and style recalculation
+  during the scroll from 2.6 s to 0.9 s; on desktop, LCP went from 2.6 s to 0.9 s and
+  scrolling from 38 to 57 fps. The LCP element moved from the late notice line to the
+  headline. Headless Chromium composites in software here, so only the before/after
+  comparison is meaningful; real devices with a GPU do better in absolute terms.
   - No `var()` inside `@keyframes`. Chrome cannot hand such animations to the
     compositor, so the 30 hero particles were restyled on the main thread every frame.
     They now use two fixed drift keyframes, and phones show half of them.
@@ -743,7 +751,7 @@ harnesses as of 2026-07-21):
 
 | Layer | Command | Count |
 |:------|:--------|:------|
-| Types + unit + build | `npm run check` | 372 vitest tests |
+| Types + unit + build | `npm run check` | 373 vitest tests |
 | Real browser vs workerd | `node scripts/verify/browser.mjs <url> scripts/verify` | 16 checks (pdfjs origin, CSP, PDF round-trip, panel edit persistence, multi-tab sync, IME guard) |
 | Accessibility | `node scripts/verify/verify-a11y.mjs <url>` | 21 checks |
 | Sidebar completion truthfulness | `node scripts/verify/verify-checkmarks.mjs <url>` | 7 checks, calls the real model |

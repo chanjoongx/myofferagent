@@ -61,7 +61,7 @@ curl -sS -D - -o /dev/null https://myofferagent.com/ | grep -i strict-transport
   (`lib/locale-path.ts`, `app/ko/*` 는 영어 페이지를 다시 내보냄). 언어는 localStorage 에 두지 않는다.
   내부 링크는 `useLanguage().href()`. 로고는 번개에서 이력서 + 초록 체크로 바꿨다
   (`components/ui/BrandMark.tsx`, 파비콘 · apple-icon · OG 이미지가 같은 그림).
-- 검증: 유닛 **372** · browser **16** · a11y **21** (workerd, 2026-11-16). checkmarks **7** · e2e **33**
+- 검증: 유닛 **373** · browser **16** · a11y **21** (workerd, 2026-11-16). checkmarks **7** · e2e **33**
   은 2026-07-21 값(모델 호출이라 이번에 안 돌림). 두 하네스는 AI 가 닫혀 있으면 막힘 1건만
   보고 건너뛴다(`scripts/verify/access.mjs`).
 - 같은 날 전체 검토(서버 · 랜딩 두 갈래 리뷰) 반영: 초대 코드는 공백 없는 ASCII 만, 에이전트 정의에서 `model` 을
@@ -73,6 +73,35 @@ curl -sS -D - -o /dev/null https://myofferagent.com/ | grep -i strict-transport
   1600 미만에서 구역 번호가 본문을 가림, Firefox CSP eval 경고를 고쳤다. 랜딩 성능 규칙은
   TECHNICAL.md §8 Landing page(키프레임 안 `var()` 금지 · 블러 금지 · 화면 밖 애니메이션 멈춤 ·
   `/agent` 링크는 `AppLink`).
+
+### 이어하기 (2026-11-16)
+
+- **목표**: 방문자 키(BYOK)로 연 상태에서 기능을 고도화한다. 녹화 데모와 대화당 비용 측정은 그 뒤.
+- **끝난 것**: `d367e13`(랜딩 개편 · `/ko` · 브랜드 · README), `9ec719f`(BYOK · 기기 점검 수리 · 랜딩 성능),
+  그 뒤 사후 검토와 이 기록 커밋. 라이브 확인: `curl -s https://myofferagent.com/api/agent` 가
+  `{"access":"closed","byok":true}`. `verify:prod` 는 a11y 21/21 · e2e 1/1(막힘 확인, 과금 없음).
+  가짜 키(`sk-test` + 무작위)로 `KEY_REJECTED` 와 서버 로그에 키가 남지 않음을 프로덕션에서 확인.
+- **사후 검토(`9ec719f` 대상)에서 고친 셋**: 방문자 키는 서버가 `byok: true` 를 알린 뒤에만 보냄(전에는
+  `streamAgent` 가 저장소를 직접 읽어 상태 조회 실패 · BYOK 꺼짐에도 나감), 응답 중에는 키 지우기 잠금과
+  초대 코드 입력 때 대화 사슬 비우기, `callText` 는 `llm` 이 없으면 환경(운영자 키)으로 가지 않고 오류
+  (`openai-client.test.ts`). 남긴 것: `AGENT_BYOK` 는 정확히 `off` 만 끔, 이 엔드포인트로 키가 유효한지
+  떠볼 수 있음(속도 제한 20/60s 만), 키 칸이 `type="password"` 라 브라우저가 저장을 물을 수 있음(미확인).
+- **성능(프로덕션 배포 전후, 같은 컴퓨터 headless Chromium)**: 폰(CPU 4배) LCP 7.1 → 1.8초 ·
+  스크롤 31 → 42fps, 데스크톱 LCP 2.6 → 0.9초 · 스크롤 38 → 57fps.
+- **진행 중**: 없음(미커밋 변경 · 배경 작업 · 띄워 둔 서버 없음).
+- **다음 할 일** (순서는 CJ 가 정함, 후보와 이유는 메모리 `agent-access-closed-2026-11` 의 설계 문서):
+  1. ATS 규칙 점수 65점을 이력서 패널에 바로 표시(`lib/resume/ats.ts` 의 `scoreRules`, 모델 호출 없음).
+  2. 응답별 사용량 표시: `RunContext.usage` 와 도구 직접 호출의 usage 를 `done` 이벤트에 실어 보여 줌.
+  3. 모델 선택(OpenAI 안에서 `gpt-5.5` 기본 · `gpt-5.4-mini`). 작은 모델의 도구 호출 · 구조화 출력은
+     실제 호출로 확인해야 해서(`npm run check:models`, 과금) 승인 뒤에 한다. 지금 방문자는 모델을 못 고른다.
+  4. 오류 경로에서 ATS 카드 보존(TECHNICAL.md §14, 새 SSE 이벤트 필요).
+  5. 고도화가 끝나면 녹화 데모 · 비용 측정 · README 채팅 스크린샷 3장(예전 화면) 교체. 모두 모델 호출이라 승인.
+- **결정 대기(CJ)**: 고도화 순서, 모델 선택을 넣을지, 운영자 키를 초대 · 상한으로 다시 열지.
+- **함정**: headless 성능 측정은 소프트웨어 합성이라 절대값이 실제 기기보다 나쁘다(전후 비교만 믿는다).
+  로컬은 `.env.local` 이 open 이라 히어로 안내 줄이 상태를 받은 뒤 빠져 CLS 가 잡히지만 프로덕션(closed)은 0.
+  로컬에서 실제 키로 BYOK 를 시험하면 그 키에 과금된다(가짜 키 401 은 무료). 화면 시험에서 1초 안에
+  두 번 보내면 `SEND_COOLDOWN_MS` 에 막혀 요청이 안 나간다. 기기 · 성능 · BYOK 점검 스크립트는
+  세션 임시 폴더에만 있어 남지 않았다(POST 를 가로채 SSE 를 돌려주면 과금 없이 화면 흐름을 시험할 수 있다).
 
 **이전 스냅샷 (2026-07-21):** 감사 + 수리에 이어 제품 개선 라운드 반영:
 랜딩 한 화면 리디자인, 전 에이전트 날짜 그라운딩(dateRule) + Job Scout 신선도
@@ -125,7 +154,7 @@ git push origin main
 ### 푸시 전 필수 게이트 (순서대로)
 
 ```bash
-npm run check          # typecheck + vitest 372 + next build (webpack). workerd는 검증 못 함
+npm run check          # typecheck + vitest 373 + next build (webpack). workerd는 검증 못 함
 npm run cf:preview     # 실제 workerd, http://localhost:8787 (다른 터미널에서 유지)
 npm run verify:local   # 하네스 4종: browser 16 / a11y 21 / checkmarks 7 / e2e 33 (.env.local 에 AGENT_ACCESS=open 필요)
 # 의존성을 바꿨다면:

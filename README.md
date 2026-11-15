@@ -132,9 +132,9 @@ leaving the chat.
 - Export as PDF (browser print engine, single-column ATS-safe layout), DOCX, Markdown, or JSON
 
 **Security**
-- Edge rate limiting with Cloudflare's native rate limiting binding (20 requests/min per IP, aggregated globally, not per-isolate)
+- Edge rate limiting with Cloudflare's native rate limiting binding (20 requests/min per IP, shared across isolates and counted per Cloudflare location)
 - Prompt injection defenses: untrusted text is fenced with marker folding, ATS scoring runs in an isolated model call, and a code-level check rejects rewritten bullets that invent numbers
-- Request caps enforced on real bytes: 1 MB body, 50 messages (48k chars in aggregate), 12k per message, 60k of resume text, 20 agent turns, 8 paid web searches, and a 5-minute run deadline
+- JSON-only POSTs (415 otherwise), and request caps enforced while reading: 1 MB body, 50 messages (48k chars in aggregate), 12k per message, 60k of resume text, 20 agent turns, 8 paid web searches, and a 5-minute run deadline
 - Strict CSP with no external script or connect origins besides Cloudflare Analytics, plus HSTS and Cross-Origin-Opener-Policy; markdown images are never rendered (blocks zero-click data exfiltration)
 
 **Landing**
@@ -167,7 +167,7 @@ leaving the chat.
 
 ## Verification
 
-`npm run check` runs typecheck, 373 unit tests, and the production build. Because none of
+`npm run check` runs typecheck, 377 unit tests, and the production build. Because none of
 that exercises the real Workers runtime, `scripts/verify/` adds four harnesses that run
 against a real browser and a real workerd:
 
@@ -260,6 +260,7 @@ src/
 │   ├── rate-limit.ts             # Cloudflare rate limiting binding, in-memory fallback
 │   ├── access.ts                 # who runs on which key: visitor key (BYOK), or AGENT_ACCESS
 │   ├── redact.ts                 # masks key-shaped strings in logs
+│   ├── read-body.ts              # JSON-only check, body read with a byte cap
 │   ├── i18n.ts                   # ko/en dictionary (parity-tested)
 │   ├── locale-path.ts            # URL to language: English by default, Korean under /ko
 │   └── types.ts                  # Shared API and domain types

@@ -56,7 +56,8 @@ Browser (React 19, localStorage resume)
   ├─ GET  /api/agent  -> { access: closed | invite | open, byok }   no model call; the UI locks input or asks for a key
   └─ POST /api/agent  (JSON in, SSE out)
        ├─ checkRateLimit()          Cloudflare rate limiting binding, 20 req/60s per IP
-       ├─ byte-accurate body cap    1 MB measured on the received bytes
+       ├─ JSON only                 other content types get 415 (no cross-site simple POSTs)
+       ├─ byte-accurate body cap    1 MB counted while reading; a chunked body is cut at the cap
        ├─ decideAccess(body)        visitor's own key, else the AGENT_ACCESS gate (400 KEY_INVALID / 503 AGENT_CLOSED / 403 INVITE_REQUIRED)
        ├─ getLlmConfig()            per request: the visitor's OpenAI key, or the operator's provider and key
        ├─ message validation       max 50 messages, 12k chars each
@@ -115,7 +116,7 @@ Application Writer back to Job Scout). Cycles are fine; `maxTurns: 20` bounds an
 | DOCX | `docx` 9.x | dynamic import, only loaded on DOCX export |
 | Markdown render | `react-markdown` + `remark-gfm` | raw HTML stays escaped, images never rendered |
 | Hosting | Cloudflare Workers | `@opennextjs/cloudflare` 1.20 + wrangler 4 |
-| Tests | vitest (373 unit tests) + 4 Playwright/live harnesses | see [Verification](#12-verification) |
+| Tests | vitest (377 unit tests) + 4 Playwright/live harnesses | see [Verification](#12-verification) |
 
 Model provider (`src/lib/agents/llm-config.ts`, read from the environment on every
 request). Both providers speak the OpenAI API, so only the base URL, key, and model names
@@ -312,7 +313,7 @@ can run their own deployment.
 
 | Limit | Value |
 |:------|:------|
-| Body size | 1,000,000 bytes, measured on received bytes; a declared content-length over the cap fast-fails before buffering |
+| Body size | 1,000,000 bytes, counted while reading; a declared content-length over the cap fails before reading, and a chunked body is cut as soon as it passes the cap |
 | Messages | last 50, each capped at 12,000 chars, **and 48,000 chars in aggregate** (oldest trimmed to fit, last always kept) so a fresh request cannot carry 50x12k into the model |
 | Resume text | 60,000 chars, minimum 50 to be treated as a resume (the `import_resume_text` tool cap matches at 60k) |
 | Agent turns | `maxTurns: 20` |
@@ -655,16 +656,21 @@ stored. See [Visitor keys](#visitor-keys-byok).
 
 ### Rate limiting
 
-Cloudflare's native rate limiting binding, aggregated at the edge (20 requests/60s per
-IP). The previous in-memory Map was useless on Workers because each isolate kept its
+Cloudflare's native rate limiting binding (20 requests/60s per IP). Its counters are
+shared across isolates but kept per Cloudflare location, so the limit is not a global
+total. The previous in-memory Map was useless on Workers because each isolate kept its
 own counters. Without the binding (local dev, other hosts) the code degrades to the
 in-memory window and logs that it did. The limiter failing never takes the API down;
 errors fall through to the fallback.
 
 ### Input validation
 
-- Body capped at 1 MB measured on actual received bytes (chunked requests have no
-  content-length header to trust)
+- `Content-Type: application/json` only (415 otherwise). A page on another site can
+  send a text/plain or form POST without a preflight; a JSON request from another
+  origin needs one, and the API allows no CORS.
+- Body capped at 1 MB, counted while reading (`lib/read-body.ts`). Chunked requests
+  have no content-length to trust, and reading the whole body before measuring let a
+  large one take the isolate's memory first.
 - Message array validated element-wise, roles normalized, 50/12k caps applied
 - `resumeDoc` passes through `coerceResume` (clamp, strip control chars, never throw)
 - `language` allowlisted; unknown agent names fall back to Triage via `Object.hasOwn`
@@ -751,7 +757,7 @@ harnesses as of 2026-07-21):
 
 | Layer | Command | Count |
 |:------|:--------|:------|
-| Types + unit + build | `npm run check` | 373 vitest tests |
+| Types + unit + build | `npm run check` | 377 vitest tests |
 | Real browser vs workerd | `node scripts/verify/browser.mjs <url> scripts/verify` | 16 checks (pdfjs origin, CSP, PDF round-trip, panel edit persistence, multi-tab sync, IME guard) |
 | Accessibility | `node scripts/verify/verify-a11y.mjs <url>` | 21 checks |
 | Sidebar completion truthfulness | `node scripts/verify/verify-checkmarks.mjs <url>` | 7 checks, calls the real model |
@@ -817,7 +823,22 @@ half-detected.
   such as Turnstile.
 - **Rate limiting is per-IP.** Users behind one NAT share a 20/min budget, and a
   distributed attacker is bounded per IP, not globally; there is no per-user budget
-  without accounts.
+  without accounts. The binding also counts per Cloudflare location.
+- **The response chain has no length cap.** With the operator key open, a client can
+  keep extending one `lastResponseId` chain and add up to 60k characters of resume
+  text per turn, so every later turn bills a larger context. Before reopening the
+  operator key, return a signed `{responseId, turns, chars}` in `done` and refuse
+  chains past a cap.
+- **Job links are checked for http/https only.** A page found by web search could try
+  prompt injection to make Job Scout put the visitor's contact details into a listing
+  URL. Accepting only the run's `url_citation` addresses in `report_jobs` would close
+  it.
+- **`setDefaultOpenAIClient` must stay unused.** The Agents SDK provider prefers a
+  default client over the explicit key, so setting one would run visitor-key requests
+  on that client's key.
+- **Next.js 16.2.10 has open advisories** for features this app does not use (the
+  built-in image optimizer, Server Actions, middleware, `next/og`, `use cache`);
+  `/_next/image` here is OpenNext's pass-through. Upgrade before adopting any of them.
 - **Sessions are device-local and single-conversation.** A new conversation discards
   the old one apart from the resume document.
 - **ko/en only**, and resume conventions are US-market specific by design.

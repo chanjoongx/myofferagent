@@ -70,6 +70,8 @@ const SECURITY_HEADERS = [
 
 const nextConfig: NextConfig = {
   reactCompiler: true,
+  // x-powered-by: Next.js 를 내보내지 않습니다(버전 탐색 단서를 줄임).
+  poweredByHeader: false,
   /* `serverExternalPackages: ["pdfjs-dist"]`를 제거했습니다.
    * pdfjs를 CDN에서 받던 시절, 서버 번들이 canvas를 참조해 깨지는 것을 막는
    * 설정이었습니다. 지금은 클라이언트에서만 동적 import하므로 서버 번들에

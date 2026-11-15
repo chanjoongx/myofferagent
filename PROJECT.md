@@ -26,7 +26,7 @@
 | PDF 파싱 | pdfjs-dist (**로컬 번들** 동적 import) | 5.5.x |
 | DOCX 생성 | docx (클라이언트, 동적 import) | 9.7.x |
 | 아이콘 | lucide-react | - |
-| 테스트 | vitest (순수 로직 + 도구 실행 경로 373개) + 검증 하네스 4종 (`scripts/verify/`) | 3.2.x |
+| 테스트 | vitest (순수 로직 + 도구 실행 경로 377개) + 검증 하네스 4종 (`scripts/verify/`) | 3.2.x |
 | 서버 보호 | server-only (`lib/agents/tools/*`, openai-client, runner, rate-limit, access) | - |
 | 배포 | Cloudflare Workers (@opennextjs/cloudflare + wrangler, push 시 Workers Builds 자동 배포) | - |
 
@@ -120,6 +120,7 @@
 │   │   ├── rate-limit.ts           ← ⚠️ server-only: Cloudflare 레이트리미터 바인딩 + 폴백
 │   │   ├── access.ts               ← ⚠️ server-only: AI 사용 판정 (방문자 키 BYOK · AGENT_ACCESS closed 기본 · invite · open)
 │   │   ├── redact.ts               ← 로그 · 오류 문구에서 키 모양(sk- · Bearer) 가리기
+│   │   ├── read-body.ts            ← JSON 형식 확인 · 바이트를 세며 본문 읽기(상한에서 끊음)
 │   │   ├── i18n.ts                 ← 다국어 번역 키 (ko/en)
 │   │   ├── i18n-context.tsx        ← 다국어 Context (언어는 주소에서: usePathname → localeFromPath, 링크는 href())
 │   │   ├── locale-path.ts          ← 주소와 언어 (영어 기본 · 한국어는 /ko 접두사)
@@ -411,9 +412,11 @@ interface AgentResponse {
 ### 요청 제한
 
 - `MAX_MESSAGES = 50`, `MAX_MESSAGE_CHARS = 12_000`, `MAX_RESUME_TEXT = 60_000`
-- `MAX_BODY_SIZE = 1_000_000`: **실제 읽은 바이트로 판정**합니다.
+- `MAX_BODY_SIZE = 1_000_000`: **읽으면서 센 바이트로 판정**하고 넘는 순간 끊습니다(`lib/read-body.ts`).
   `content-length` 헤더만 보면 `Transfer-Encoding: chunked`일 때 헤더가 없어
-  `Number(null ?? 0)` → 0 → 검사를 그냥 통과했습니다.
+  `Number(null ?? 0)` → 0 → 검사를 그냥 통과했고, 통째로 읽은 뒤에 재면 큰 본문이 메모리를 먼저 차지합니다.
+- POST 는 `Content-Type: application/json` 만 받습니다(415). 다른 사이트가 preflight 없이 보내는
+  text/plain · 폼 요청을 막습니다.
 - `MAX_TURNS = 20`: 에이전트 루프 상한 (역방향 handoff가 생겨 상향)
 - `MAX_WEB_SEARCHES_PER_REQUEST = 8`: 유료 웹 검색 회로 차단기. 프롬프트 상한은 3이지만
   실측상 한 응답에서 6회까지 버스트하므로, 8을 넘으면 턴 반복 폭주로 보고 실행을 중단합니다.
@@ -583,7 +586,7 @@ OpenNext는 빌드 시점에 `.env*`를 읽어 `.open-next/cloudflare/next-env.m
 ## 검증 방법
 
 ```bash
-npm run check          # typecheck + vitest 373개 + next build (webpack)
+npm run check          # typecheck + vitest 377개 + next build (webpack)
 npm run verify:local   # cf:preview 대상 4종 하네스 (browser 16 / a11y 21 / checkmarks 7 / e2e 33)
 npm run verify:prod    # 프로덕션 a11y + e2e (실과금, 배포 후 1회)
 npm run check:models   # 설정된 모델이 실제로 호출되는지 확인 (실과금)

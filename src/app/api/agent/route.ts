@@ -35,6 +35,7 @@ import { checkRateLimit } from '@/lib/rate-limit';
 import { decideAccess, DENIAL_STATUS, getAgentAccess, isByokEnabled } from '@/lib/access';
 import { classifyUserKeyError } from '@/lib/agents/provider-errors';
 import { redactSecrets } from '@/lib/redact';
+import { isJsonContentType, readBodyCapped } from '@/lib/read-body';
 import type {
   AgentRequest,
   AgentResponse,
@@ -147,20 +148,24 @@ export async function POST(req: Request): Promise<Response> {
       return errorResponse('Too many requests', 429);
     }
 
-    /* AI 사용 스위치. 레이트 리밋 뒤에 두어 초대 코드 추측도 분당 20회로 묶이고,
-     * 본문을 읽기 전에 거절해 닫힌 동안에는 어떤 비용도 생기지 않습니다. */
+    /* ── 형식 ──
+     * JSON 만 받습니다. text/plain 같은 단순 요청은 다른 사이트의 페이지가 방문자 브라우저로
+     * preflight 없이 보낼 수 있어, 운영자 키를 연 동안 남의 사이트가 그 키를 쓰게 됩니다
+     * (`isJsonContentType` 주석). 본문을 읽기 전이라 비용이 없습니다. */
+    if (!isJsonContentType(req.headers.get('content-type'))) {
+      return errorResponse('Unsupported Media Type', 415);
+    }
+
     /* ── 본문 크기 ──
-     * content-length 헤더만 믿으면 안 됩니다. Transfer-Encoding: chunked면
-     * 헤더가 아예 없어서 `Number(null ?? 0)` → 0 → 검사를 그냥 통과합니다.
-     * 그래서 실제로 읽은 바이트 수로 최종 판정하되, content-length가 **있고**
-     * 이미 상한을 넘으면 본문을 통째로 버퍼링하기 전에 빠르게 거절합니다
-     * (거대한 POST가 isolate 메모리를 먼저 잡아먹는 것을 막습니다). */
+     * content-length 가 있고 이미 상한을 넘으면 읽지 않고 거절합니다. chunked 본문은 그
+     * 헤더가 없으므로 읽으면서 세고, 상한을 넘는 순간 끊습니다(`readBodyCapped`). 예전에는
+     * `req.arrayBuffer()` 로 통째로 올린 뒤에 재서, 큰 본문이 isolate 메모리를 먼저 차지했습니다. */
     const declaredLength = Number(req.headers.get('content-length'));
     if (Number.isFinite(declaredLength) && declaredLength > MAX_BODY_SIZE) {
       return errorResponse('Request body too large', 413);
     }
-    const raw = await req.arrayBuffer();
-    if (raw.byteLength > MAX_BODY_SIZE) {
+    const raw = await readBodyCapped(req, MAX_BODY_SIZE);
+    if (!raw) {
       return errorResponse('Request body too large', 413);
     }
 

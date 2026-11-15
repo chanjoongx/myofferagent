@@ -19,6 +19,9 @@
  *    (`none`은 400. minimal부터 받음)
  *  - 에이전트 루프는 기본 추론이 짧은 답에도 출력 토큰 약 770개를 써서 low로 낮춤.
  *
+ * 방문자 키(BYOK, `lib/access.ts`)는 OpenAI 키만 받습니다. 그 요청은 운영자가 Meta 로 돌리고 있어도
+ * OpenAI 기본값으로 가고, 운영자의 모델 · 추론 재정의는 같은 공급자일 때만 따라갑니다.
+ *
  * `server-only`를 import하지 않습니다: 단위 테스트가 이 파일을 직접 읽습니다
  * (fabrication.ts와 같은 이유). 키 값은 이 모듈 밖으로 로그하지 않습니다.
  */
@@ -30,6 +33,8 @@ export interface LlmConfig {
   provider: LlmProvider;
   baseURL: string;
   apiKey: string | undefined;
+  /** 누구의 키인가. 'user' 면 방문자 키라 붙잡아 두지 않고, 키 문제를 사용자에게 알립니다 */
+  keySource: 'operator' | 'user';
   /** 키가 없을 때 오류 문구에 쓰는 환경변수 이름 */
   apiKeyEnv: string;
   models: { standard: string; fast: string };
@@ -41,7 +46,7 @@ export interface LlmConfig {
 
 const DEFAULTS: Record<
   LlmProvider,
-  Omit<LlmConfig, 'provider' | 'apiKey' | 'models'> & { standard: string; fast: string }
+  Omit<LlmConfig, 'provider' | 'apiKey' | 'keySource' | 'models'> & { standard: string; fast: string }
 > = {
   openai: {
     baseURL: 'https://api.openai.com/v1',
@@ -72,22 +77,27 @@ function currentEnv(): Env {
   return typeof process !== 'undefined' && process.env ? process.env : {};
 }
 
-export function getLlmConfig(env: Env = currentEnv()): LlmConfig {
-  const provider: LlmProvider = clean(env.LLM_PROVIDER)?.toLowerCase() === 'meta' ? 'meta' : 'openai';
+export function getLlmConfig(env: Env = currentEnv(), userApiKey?: string): LlmConfig {
+  const envProvider: LlmProvider = clean(env.LLM_PROVIDER)?.toLowerCase() === 'meta' ? 'meta' : 'openai';
+  const provider: LlmProvider = userApiKey ? 'openai' : envProvider;
   const d = DEFAULTS[provider];
   const legacy = provider === 'openai';
+  /* 운영자의 모델 · 추론 재정의는 운영자가 고른 공급자 기준이라, 공급자가 같을 때만 씁니다 */
+  const envApplies = provider === envProvider;
+  const pick = (name: string) => (envApplies ? clean(env[name]) : undefined);
 
-  const effort = clean(env.LLM_REASONING_EFFORT)?.toLowerCase() as ReasoningEffort | undefined;
+  const effort = pick('LLM_REASONING_EFFORT')?.toLowerCase() as ReasoningEffort | undefined;
 
   return {
     provider,
     baseURL: d.baseURL,
     apiKeyEnv: d.apiKeyEnv,
-    apiKey: clean(env[d.apiKeyEnv]),
+    apiKey: userApiKey ?? clean(env[d.apiKeyEnv]),
+    keySource: userApiKey ? 'user' : 'operator',
     models: {
       standard:
-        clean(env.LLM_MODEL_STANDARD) ?? (legacy ? clean(env.OPENAI_MODEL_STANDARD) : undefined) ?? d.standard,
-      fast: clean(env.LLM_MODEL_FAST) ?? (legacy ? clean(env.OPENAI_MODEL_FAST) : undefined) ?? d.fast,
+        pick('LLM_MODEL_STANDARD') ?? (legacy ? pick('OPENAI_MODEL_STANDARD') : undefined) ?? d.standard,
+      fast: pick('LLM_MODEL_FAST') ?? (legacy ? pick('OPENAI_MODEL_FAST') : undefined) ?? d.fast,
     },
     agentReasoning: effort && EFFORTS.has(effort) ? effort : d.agentReasoning,
     rawReasoning: d.rawReasoning,

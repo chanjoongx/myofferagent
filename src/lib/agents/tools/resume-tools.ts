@@ -26,7 +26,6 @@ import { ctxOf, type AppContext } from '../context';
 import { inlineValue } from '../sanitize';
 import { hasFabricatedNumber } from '../fabrication';
 import { callJson } from '../openai-client';
-import { MODEL_CONFIG } from '../model-config';
 import type { RunContext } from '@openai/agents';
 
 /* ────────────────────────────────────────────
@@ -420,7 +419,7 @@ Return JSON: { "improved": [ { "original": string, "rewritten": string, "why": s
     const result = await callJson(ImprovedBulletsSchema, system, payload, {
       /* 불릿 문장의 품질이 곧 이 제품의 값어치입니다. 여기서 아끼면
        * 사용자가 받아 가는 결과물이 그대로 나빠집니다. */
-      model: MODEL_CONFIG.standard,
+      llm: ctx.llm,
       maxTokens: 1_500,
       signal: ctx.signal,
     });

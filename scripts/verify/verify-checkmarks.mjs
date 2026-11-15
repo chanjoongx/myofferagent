@@ -13,7 +13,7 @@ const BASE = process.argv[2] || 'http://localhost:8787';
 
 // AI 가 닫혀 있으면 막힘만 확인하고 시나리오를 건너뜁니다 (access.mjs)
 const ACCESS = await prepareAgentAccess(BASE, 'checkmarks');
-const ACCESS_HEADERS = ACCESS.headers;
+const ACCESS_BODY = ACCESS.body;
 
 const results = [];
 const check = (name, pass, detail = '') => {
@@ -26,13 +26,14 @@ const check = (name, pass, detail = '') => {
 async function turn(state, message) {
   const res = await fetch(`${BASE}/api/agent`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...ACCESS_HEADERS },
+    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       messages: [...state.history, { role: 'user', content: message }],
       sessionId: state.sessionId,
       language: 'ko',
       ...(state.resumeDoc ? { resumeDoc: state.resumeDoc } : {}),
       ...(state.activeAgent ? { activeAgentName: state.activeAgent } : {}),
+      ...ACCESS_BODY,
     }),
   });
   if (!res.ok) throw new Error(`HTTP ${res.status}: ${(await res.text()).slice(0, 200)}`);

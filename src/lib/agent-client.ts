@@ -53,18 +53,24 @@ function dispatch(event: AgentStreamEvent, h: StreamHandlers): void {
 }
 
 /* ────────────────────────────────────────────
-   AI 사용 상태 · 초대 코드
+   AI 사용 상태 · 초대 코드 · 방문자 키(BYOK)
    서버(`lib/access.ts`)가 최종 판정하고, 여기 값은 화면을 미리 잠그는 데만 씁니다.
+   초대 코드와 키는 요청 **본문**으로 보냅니다(헤더 값은 Workers Logs 에 남습니다).
    ──────────────────────────────────────────── */
 
 export type AgentAccessState = 'closed' | 'invite' | 'open' | 'unknown';
 
+/** GET /api/agent 결과. byok 는 방문자 자기 키를 받는지입니다. */
+export interface AgentStatus {
+  access: AgentAccessState;
+  byok: boolean;
+}
+
 const INVITE_STORAGE_KEY = 'moa-invite-code';
 
 /**
- * 초대 코드는 `x-invite-code` 헤더로 보내므로 공백 없는 ASCII(영문 · 숫자 · 기호)만 됩니다.
- * 한글이나 둥근 따옴표가 섞이면 fetch 가 요청을 보내기 전에 예외를 내고, 서버가 403 을 줄 일도
- * 없어 저장된 코드가 지워지지 않습니다. 그래서 저장 전에 거르고, 이미 저장된 값도 다시 봅니다.
+ * 초대 코드는 공백 없는 ASCII(영문 · 숫자 · 기호)만 됩니다(서버의 AGENT_INVITE_CODE 규칙과 같음).
+ * 한글이나 둥근 따옴표가 섞인 값은 맞을 수 없으므로 저장 전에 거르고, 이미 저장된 값도 다시 봅니다.
  */
 export function isInviteCodeShape(code: string): boolean {
   return /^[\x21-\x7E]{1,256}$/.test(code);
@@ -96,17 +102,56 @@ export function setInviteCode(code: string | null): void {
   }
 }
 
-/** 실패하면 'unknown'. 그때는 화면을 잠그지 않고 서버 판정에 맡깁니다. */
-export async function fetchAgentAccess(signal?: AbortSignal): Promise<AgentAccessState> {
+/**
+ * 방문자 자기 OpenAI 키. 서버(`API_KEY_SHAPE`)와 같은 모양 규칙입니다.
+ * 키는 이 탭의 sessionStorage 에만 둡니다. 탭을 닫으면 사라지고, 다른 탭이나 기기로 퍼지지 않습니다.
+ */
+export function isApiKeyShape(key: string): boolean {
+  return /^sk-[A-Za-z0-9_-]{20,300}$/.test(key);
+}
+
+const KEY_STORAGE_KEY = 'moa-openai-key';
+let keyInMemory: string | null = null;
+
+export function getUserApiKey(): string | null {
+  try {
+    const stored = sessionStorage.getItem(KEY_STORAGE_KEY);
+    if (stored && !isApiKeyShape(stored)) {
+      sessionStorage.removeItem(KEY_STORAGE_KEY);
+      return keyInMemory;
+    }
+    return stored ?? keyInMemory;
+  } catch {
+    return keyInMemory;
+  }
+}
+
+export function setUserApiKey(key: string | null): void {
+  keyInMemory = key && isApiKeyShape(key) ? key : null;
+  try {
+    if (keyInMemory) sessionStorage.setItem(KEY_STORAGE_KEY, keyInMemory);
+    else sessionStorage.removeItem(KEY_STORAGE_KEY);
+  } catch {
+    /* 저장소가 막힌 브라우저: 메모리에만 두고 새로고침하면 다시 입력 */
+  }
+}
+
+/** 화면에 보일 때는 앞뒤 몇 글자만 */
+export function maskApiKey(key: string): string {
+  return `${key.slice(0, 7)}…${key.slice(-4)}`;
+}
+
+/** 실패하면 access 는 'unknown'. 그때는 화면을 잠그지 않고 서버 판정에 맡깁니다. */
+export async function fetchAgentStatus(signal?: AbortSignal): Promise<AgentStatus> {
   try {
     const res = await fetch('/api/agent', { method: 'GET', cache: 'no-store', signal });
-    if (!res.ok) return 'unknown';
-    const data = (await res.json()) as { access?: string };
-    return data.access === 'open' || data.access === 'invite' || data.access === 'closed'
-      ? data.access
-      : 'unknown';
+    if (!res.ok) return { access: 'unknown', byok: false };
+    const data = (await res.json()) as { access?: string; byok?: unknown };
+    const access =
+      data.access === 'open' || data.access === 'invite' || data.access === 'closed' ? data.access : 'unknown';
+    return { access, byok: data.byok === true };
   } catch {
-    return 'unknown';
+    return { access: 'unknown', byok: false };
   }
 }
 
@@ -115,14 +160,18 @@ export async function streamAgent(
   handlers: StreamHandlers,
   signal?: AbortSignal,
 ): Promise<void> {
-  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-  const invite = getInviteCode();
-  if (invite) headers['x-invite-code'] = invite;
+  const apiKey = getUserApiKey();
+  const inviteCode = apiKey ? null : getInviteCode();
+  const payload: AgentRequest = {
+    ...body,
+    ...(apiKey ? { apiKey } : {}),
+    ...(inviteCode ? { inviteCode } : {}),
+  };
 
   const res = await fetch('/api/agent', {
     method: 'POST',
-    headers,
-    body: JSON.stringify(body),
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
     signal,
   });
 

@@ -15,6 +15,12 @@
 
 import { z } from 'zod';
 
+/* zod 는 첫 객체 스키마를 만들 때 `new Function("")` 로 eval 이 되는지 시험합니다. CSP 가 eval 을 막아
+ * 시험은 실패하고 결과도 같지만, Firefox 는 막을 때마다 콘솔 오류를 남깁니다(2026-11-16 기기 점검).
+ * workerd 도 eval 을 막으므로 서버 동작은 같습니다. 이 파일이 브라우저에서 zod 를 쓰는 유일한 곳이라
+ * 여기서 스키마를 만들기 전에 끕니다 */
+z.config({ jitless: true });
+
 /* ── 길이 제한 ──
  * 프롬프트 인젝션·토큰 폭주 방지를 위한 상한. 넉넉하되 무제한은 아님. */
 export const LIMITS = {

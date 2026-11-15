@@ -9,7 +9,7 @@ import {
   type KeyboardEvent,
   type ChangeEvent,
 } from "react";
-import { Paperclip, ArrowUp, FileText, X, RotateCcw, Square, PanelRight } from "lucide-react";
+import { Paperclip, ArrowUp, FileText, X, RotateCcw, Square, PanelRight, KeyRound } from "lucide-react";
 import MessageBubble from "./MessageBubble";
 import AgentStatusPanel from "./AgentStatusPanel";
 import ATSScoreCard from "@/components/resume/ATSScoreCard";
@@ -22,9 +22,12 @@ import { useToast } from "@/components/ui/Toast";
 import { useResume } from "@/lib/resume/use-resume";
 import {
   streamAgent,
-  fetchAgentAccess,
+  fetchAgentStatus,
   getInviteCode,
   setInviteCode,
+  getUserApiKey,
+  setUserApiKey,
+  maskApiKey,
   type AgentAccessState,
 } from "@/lib/agent-client";
 import AccessNotice from "./AccessNotice";
@@ -227,15 +230,27 @@ export default function ChatInterface() {
   /* AI 사용 상태. 'unknown'(조회 실패 포함)이면 잠그지 않고 서버 판정에 맡깁니다. */
   const [access, setAccess] = useState<AgentAccessState>("unknown");
   const [hasInvite, setHasInvite] = useState(false);
-  const aiLocked = access === "closed" || (access === "invite" && !hasInvite);
+  /* 방문자 자기 OpenAI 키(BYOK). 서버가 받는다고 할 때만 씁니다. 키는 이 탭의 sessionStorage 에만 있습니다. */
+  const [byok, setByok] = useState(false);
+  const [userKey, setUserKey] = useState<string | null>(null);
+  const usingOwnKey = byok && !!userKey;
+  const aiLocked = !usingOwnKey && (access === "closed" || (access === "invite" && !hasInvite));
   useEffect(() => {
     const ac = new AbortController();
-    fetchAgentAccess(ac.signal).then((state) => {
+    fetchAgentStatus(ac.signal).then((status) => {
       if (ac.signal.aborted) return;
-      setAccess(state);
+      setAccess(status.access);
+      setByok(status.byok);
       setHasInvite(!!getInviteCode());
+      setUserKey(status.byok ? getUserApiKey() : null);
     });
     return () => ac.abort();
+  }, []);
+  /* 키가 바뀌면 대화 사슬(lastResponseId)은 다른 OpenAI 계정에 있으므로 끊고, 다음 턴에 보이는 기록 전체를 보냅니다 */
+  const forgetUserKey = useCallback(() => {
+    setUserApiKey(null);
+    setUserKey(null);
+    setLastResponseId(null);
   }, []);
   const panelRef = useRef<HTMLElement>(null);
   /* 패널은 모바일에서만 오버레이입니다. 데스크톱에서는 나란히 놓인 컬럼이라
@@ -633,6 +648,12 @@ export default function ChatInterface() {
               // 코드를 보냈다가 거절됐는지, 코드 없이 보냈는지(상태 조회 실패 등)에 따라 안내가 다릅니다
               const sentInvite = !!getInviteCode();
               if (rawMessage === 'AGENT_CLOSED') setAccess('closed');
+              /* 방문자 키 문제: 틀린 키는 지우고 다시 받습니다. 크레딧 · 모델 권한은 키를 그대로 둡니다 */
+              if (rawMessage === 'KEY_REJECTED' || rawMessage === 'KEY_INVALID') forgetUserKey();
+              if (rawMessage === 'BYOK_DISABLED') {
+                forgetUserKey();
+                setByok(false);
+              }
               if (rawMessage === 'INVITE_REQUIRED') {
                 setInviteCode(null);
                 setHasInvite(false);
@@ -647,7 +668,15 @@ export default function ChatInterface() {
                       ? t('chat.closed')
                       : rawMessage === 'INVITE_REQUIRED'
                         ? t(sentInvite ? 'chat.inviteInvalid' : 'access.inviteTitle')
-                        : rawMessage;
+                        : rawMessage === 'KEY_REJECTED' || rawMessage === 'KEY_INVALID'
+                          ? t('chat.keyRejected')
+                          : rawMessage === 'KEY_QUOTA'
+                            ? t('chat.keyQuota')
+                            : rawMessage === 'KEY_NO_MODEL'
+                              ? t('chat.keyNoModel')
+                              : rawMessage === 'BYOK_DISABLED'
+                                ? t('chat.byokDisabled')
+                                : rawMessage;
               endStreaming();
               /* 실패한 턴은 응답 체인에 없습니다 (handleStop과 같은 이유).
                * 체인을 비워 다음 턴이 화면의 전체 이력을 보내게 합니다. */
@@ -679,7 +708,7 @@ export default function ChatInterface() {
         requestAnimationFrame(() => textareaRef.current?.focus());
       }
     },
-    [messages, currentAgent, lastResponseId, locale, t, resume, handleAgentSwitch, flushDeltas, updateMessage, endStreaming],
+    [messages, currentAgent, lastResponseId, locale, t, resume, handleAgentSwitch, flushDeltas, updateMessage, endStreaming, forgetUserKey],
   );
 
   const sendMessage = useCallback(() => {
@@ -881,13 +910,33 @@ export default function ChatInterface() {
         <div className="shrink-0 border-t border-surface-border bg-surface/80 backdrop-blur px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
           {aiLocked && (
             <AccessNotice
-              mode={access === "invite" ? "invite" : "closed"}
+              access={access === "invite" ? "invite" : "closed"}
+              byok={byok}
               onInvite={(code) => {
                 setInviteCode(code);
                 setHasInvite(true);
                 requestAnimationFrame(() => textareaRef.current?.focus());
               }}
+              onKey={(key) => {
+                setUserApiKey(key);
+                setUserKey(key);
+                setLastResponseId(null);
+                requestAnimationFrame(() => textareaRef.current?.focus());
+              }}
             />
+          )}
+          {usingOwnKey && userKey && (
+            <div className="mb-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-text-secondary">
+              <KeyRound className="h-3.5 w-3.5 shrink-0 text-accent" aria-hidden="true" />
+              <span>{t("access.usingKey", { key: maskApiKey(userKey) })}</span>
+              <button
+                type="button"
+                onClick={forgetUserKey}
+                className="min-h-6 rounded px-1 underline-offset-2 hover:text-accent hover:underline"
+              >
+                {t("access.removeKey")}
+              </button>
+            </div>
           )}
           {attachedFile && (
             <div className="mb-2 inline-flex items-center gap-2 rounded-lg bg-accent/8 border border-accent/20 px-3 py-1.5 text-xs text-accent">
@@ -933,7 +982,7 @@ export default function ChatInterface() {
               aria-label={t("chat.placeholder")}
               rows={1}
               disabled={aiLocked}
-              className="flex-1 resize-none disabled:cursor-not-allowed disabled:opacity-50 rounded-xl border border-surface-border bg-surface-elevated px-4 py-2.5 text-base sm:text-sm text-text-primary placeholder:text-text-secondary/50 outline-none transition-colors focus:border-accent/40 focus:ring-1 focus:ring-accent/20"
+              className="flex-1 resize-none disabled:cursor-not-allowed disabled:opacity-50 min-w-0 rounded-xl border border-surface-border bg-surface-elevated px-3 py-2.5 text-base sm:px-4 sm:text-sm text-text-primary placeholder:text-text-secondary/50 outline-none transition-colors focus:border-accent/40 focus:ring-1 focus:ring-accent/20"
             />
 
             {/* 모바일 이력서 패널 토글 */}
@@ -982,20 +1031,6 @@ export default function ChatInterface() {
         aria-modal={panelIsModal || undefined}
         aria-label={t("resume.title")}
       >
-        {/* 모바일 닫기 바 */}
-        {panelOpen && (
-          <div className="flex items-center justify-between border-b border-surface-border px-4 py-3 md:hidden">
-            <span className="text-sm font-semibold">{t("resume.title")}</span>
-            <button
-              onClick={closePanel}
-              className="rounded-lg p-1.5 text-text-secondary hover:bg-surface-elevated"
-              aria-label={t("resume.hide")}
-            >
-              <X className="h-4 w-4" />
-            </button>
-          </div>
-        )}
-
         <div className="min-h-0 flex-1">
           <ResumePanel
             doc={resume.doc}
@@ -1005,6 +1040,7 @@ export default function ChatInterface() {
             patch={resume.patch}
             upsertItem={resume.upsertItem}
             removeItem={resume.removeItem}
+            onClose={panelOpen ? closePanel : undefined}
           />
         </div>
       </aside>

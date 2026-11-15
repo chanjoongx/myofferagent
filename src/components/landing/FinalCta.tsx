@@ -1,6 +1,6 @@
-import Link from "next/link";
 import { useLanguage } from "@/lib/i18n-context";
 import AmbientVideo from "./AmbientVideo";
+import AppLink from "./AppLink";
 import { Reveal } from "./hooks";
 import { CTA_MEDIA, GITHUB_URL } from "./media";
 
@@ -22,12 +22,12 @@ export default function FinalCta() {
           </p>
           <Reveal className="-mt-4 sm:-mt-10">
             <h2 className="text-balance text-3xl font-semibold tracking-[-0.03em] sm:text-5xl">{t("lp.cta.title")}</h2>
-            <Link
+            <AppLink
               href={href("/agent")}
               className="mt-10 inline-flex items-center rounded-full bg-accent px-8 py-4 text-sm font-semibold text-surface transition hover:brightness-110 hover:shadow-[0_0_48px_-6px] hover:shadow-accent/60 active:scale-[0.98]"
             >
               {t("lp.hero.cta")}
-            </Link>
+            </AppLink>
           </Reveal>
         </div>
       </section>

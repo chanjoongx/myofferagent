@@ -24,7 +24,11 @@ export interface AgentRequest {
   resumeDoc?: ResumeDocument;
   lastResponseId?: string;    // 이전 턴의 OpenAI response ID (대화 체인용)
   activeAgentName?: string;   // 현재 활성 에이전트 이름 (다음 턴 시작점)
-  language?: 'ko' | 'en';    // 응답 언어 설정
+  language?: 'ko' | 'en';    // 응답 언어 설정 (없으면 'en')
+  /** 초대 코드(AGENT_ACCESS=invite). 헤더가 아니라 본문으로 보냅니다: Workers Logs 가 헤더 값을 저장합니다 */
+  inviteCode?: string;
+  /** 방문자 자기 OpenAI 키(BYOK). 서버는 이 요청에만 쓰고 저장하거나 기록하지 않습니다 */
+  apiKey?: string;
 }
 
 // ---------- API 응답 (스트림 종료 시 'done' 이벤트로 전달) ----------

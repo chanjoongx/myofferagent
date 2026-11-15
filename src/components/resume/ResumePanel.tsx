@@ -21,6 +21,7 @@ import {
   ChevronDown,
   Loader2,
   Trash,
+  X,
 } from 'lucide-react';
 import EditableText from './EditableText';
 import { useLanguage } from '@/lib/i18n-context';
@@ -37,6 +38,8 @@ interface ResumePanelProps {
   patch: (partial: Partial<ResumeDocument>) => void;
   upsertItem: (section: ListSection, item: Record<string, unknown>) => void;
   removeItem: (section: ListSection, id: string) => void;
+  /** 폰 서랍으로 열렸을 때만. 머리줄에 닫기 단추를 둡니다(제목을 두 번 보이지 않게) */
+  onClose?: () => void;
 }
 
 /* ────────────────────────────────────────────
@@ -84,7 +87,7 @@ function Section({
         {onAdd && (
           <button
             onClick={onAdd}
-            className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-text-secondary transition-colors hover:bg-accent/10 hover:text-accent"
+            className="-my-1 inline-flex min-h-6 min-w-6 items-center justify-center gap-1 rounded-md px-1.5 text-[11px] text-text-secondary transition-colors hover:bg-accent/10 hover:text-accent"
             aria-label={addLabel}
           >
             <Plus className="h-3 w-3" />
@@ -260,6 +263,7 @@ export default function ResumePanel({
   patch,
   upsertItem,
   removeItem,
+  onClose,
 }: ResumePanelProps) {
   const { t } = useLanguage();
   const { toast } = useToast();
@@ -289,7 +293,18 @@ export default function ResumePanel({
       {/* ── 헤더 ── */}
       <div className="flex shrink-0 items-center justify-between border-b border-surface-border px-4 py-3">
         <h2 className="text-sm font-semibold">{t('resume.title')}</h2>
-        <CompletenessBar percent={completeness.percent} />
+        <div className="flex items-center gap-2">
+          <CompletenessBar percent={completeness.percent} />
+          {onClose && (
+            <button
+              onClick={onClose}
+              className="-my-1.5 -mr-1.5 rounded-lg p-1.5 text-text-secondary hover:bg-surface-elevated md:hidden"
+              aria-label={t('resume.hide')}
+            >
+              <X className="h-4 w-4" />
+            </button>
+          )}
+        </div>
       </div>
 
       {/* ── 본문 ── */}

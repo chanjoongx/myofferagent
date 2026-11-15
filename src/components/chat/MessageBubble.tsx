@@ -247,7 +247,7 @@ function MessageBubble({
           {!streaming && (
             <button
               onClick={handleCopy}
-              className="md:opacity-0 md:group-hover:opacity-100 md:focus:opacity-100 transition-opacity rounded p-0.5 text-text-secondary/70 hover:text-text-secondary"
+              className="-my-1 rounded p-1.5 text-text-secondary/70 transition-opacity hover:text-text-secondary [@media(hover:hover)]:md:opacity-0 [@media(hover:hover)]:md:group-hover:opacity-100 [@media(hover:hover)]:md:focus-visible:opacity-100"
               aria-label={t("chat.copyMessage")}
             >
               {copied ? (

@@ -26,7 +26,7 @@
 | PDF 파싱 | pdfjs-dist (**로컬 번들** 동적 import) | 5.5.x |
 | DOCX 생성 | docx (클라이언트, 동적 import) | 9.7.x |
 | 아이콘 | lucide-react | - |
-| 테스트 | vitest (순수 로직 + 도구 실행 경로 356개) + 검증 하네스 4종 (`scripts/verify/`) | 3.2.x |
+| 테스트 | vitest (순수 로직 + 도구 실행 경로 372개) + 검증 하네스 4종 (`scripts/verify/`) | 3.2.x |
 | 서버 보호 | server-only (`lib/agents/tools/*`, openai-client, runner, rate-limit, access) | - |
 | 배포 | Cloudflare Workers (@opennextjs/cloudflare + wrangler, push 시 Workers Builds 자동 배포) | - |
 
@@ -118,7 +118,8 @@
 │   │   ├── types.ts                ← API 요청/응답 + SSE 이벤트 유니온 (프론트·백 공유)
 │   │   ├── agent-client.ts         ← SSE 클라이언트 (fetch + 수동 파싱; EventSource는 POST 불가)
 │   │   ├── rate-limit.ts           ← ⚠️ server-only: Cloudflare 레이트리미터 바인딩 + 폴백
-│   │   ├── access.ts               ← ⚠️ server-only: AI 사용 스위치 AGENT_ACCESS (closed 기본 · invite · open)
+│   │   ├── access.ts               ← ⚠️ server-only: AI 사용 판정 (방문자 키 BYOK · AGENT_ACCESS closed 기본 · invite · open)
+│   │   ├── redact.ts               ← 로그 · 오류 문구에서 키 모양(sk- · Bearer) 가리기
 │   │   ├── i18n.ts                 ← 다국어 번역 키 (ko/en)
 │   │   ├── i18n-context.tsx        ← 다국어 Context (언어는 주소에서: usePathname → localeFromPath, 링크는 href())
 │   │   ├── locale-path.ts          ← 주소와 언어 (영어 기본 · 한국어는 /ko 접두사)
@@ -144,7 +145,8 @@
 │   │       ├── context.ts          ← AppContext (이력서 정본 + locale + emitted)
 │   │       ├── definitions.ts      ← 6개 에이전트 (bottom-up, 동적 instructions)
 │   │       ├── openai-client.ts    ← ⚠️ server-only: 도구의 원시 호출. 재시도·타임아웃·파라미터 자가복구
-│   │       ├── llm-config.ts       ← 모델 공급자 설정 (openai 기본 · meta). 호출 시점에 env 읽음
+│   │       ├── llm-config.ts       ← 모델 공급자 설정 (openai 기본 · meta). 요청마다 env 읽음, 방문자 키면 openai
+│   │       ├── provider-errors.ts  ← 방문자 키 오류 분류 (KEY_REJECTED · KEY_QUOTA · KEY_NO_MODEL)
 │   │       ├── runner.ts           ← ⚠️ server-only: 공급자에 묶인 Agents SDK Runner (설정마다 하나)
 │   │       ├── sanitize.ts         ← 울타리(fence)·마커 접기·inlineValue (인젝션 방어)
 │   │       ├── fabrication.ts      ← 날조 수치 검출 (improve_bullets·report_match 공용)
@@ -155,7 +157,7 @@
 │   │           └── analysis-tools.ts ← ⚠️ server-only: import/ATS/jobs/match 리포트
 │   └── components/
 │       ├── pdf-loader.ts           ← pdfjs-dist 동적 로드
-│       ├── landing/                ← 랜딩 섹션들 + ResumeMorph(히어로 카드) · AmbientVideo · hooks(useInView · useCenterIndex) · media.ts
+│       ├── landing/                ← 랜딩 섹션들 + ResumeMorph(히어로 카드) · AmbientVideo · AppLink(손이 닿을 때 미리 받기) · hooks(useInView · useCenterIndex · usePauseOffscreen) · media.ts
 │       ├── chat/
 │       │   ├── ChatInterface.tsx    ← 메인 채팅 UI (SSE 소비, 이력서 패널 통합, AI 닫히면 입력 잠금)
 │       │   ├── AccessNotice.tsx     ← AI 비공개 · 초대 안내와 초대 코드 입력
@@ -348,6 +350,8 @@ interface AgentRequest {
   lastResponseId?: string;    // 이전 턴의 response ID (공급자 쪽 대화 체인용)
   activeAgentName?: string;   // 현재 활성 에이전트 이름 (다음 턴 시작점)
   language?: 'ko' | 'en';    // 응답 언어 설정 (없으면 'en')
+  apiKey?: string;           // 방문자 자기 OpenAI 키(BYOK). 저장 · 기록하지 않음
+  inviteCode?: string;       // invite 모드일 때만
 }
 ```
 
@@ -378,17 +382,31 @@ interface AgentResponse {
 
 ### AI 사용 스위치 (`lib/access.ts`, 2026-11-15)
 
-모델 호출은 운영자 키로 과금되므로 **기본은 닫힘**입니다. `AGENT_ACCESS` 가 정확히
-`open` 이나 `invite` 일 때만 엽니다(빠지거나 오타면 닫힘).
+요청은 두 키 중 하나로 돕니다. 본문에 `apiKey` 가 있으면 `AGENT_ACCESS` 와 상관없이 그 키(방문자 키,
+아래 BYOK)로 돌고, 없으면 운영자 키로 돕니다. 운영자 키는 운영자에게 과금되므로 **기본은 닫힘**입니다.
+`AGENT_ACCESS` 가 정확히 `open` 이나 `invite` 일 때만 엽니다(빠지거나 오타면 닫힘).
 
 - `closed`: POST 를 503 `AGENT_CLOSED` 로 거절
-- `invite`: `x-invite-code` 헤더가 `AGENT_INVITE_CODE`(공백 없는 ASCII 12자 이상, 상수 시간 비교)와 같을 때만 허용, 아니면 403 `INVITE_REQUIRED`
+- `invite`: 본문의 `inviteCode` 가 `AGENT_INVITE_CODE`(공백 없는 ASCII 12자 이상, 상수 시간 비교)와 같을 때만 허용, 아니면 403 `INVITE_REQUIRED`
 - `open`: 누구나 (레이트 리밋 등 다른 상한은 그대로)
 
-검사는 레이트 리밋 바로 뒤, 본문을 읽기 전에 하므로 거절된 요청은 모델에 닿지 않습니다.
-`GET /api/agent` 는 `{ access }` 만 돌려주고(no-store, 모델 호출 없음) 랜딩 배지와
+검사는 레이트 리밋과 본문 크기 상한 뒤, 메시지 검증 전에 하므로 거절된 요청은 모델에 닿지 않습니다.
+초대 코드와 키를 헤더가 아니라 본문으로 받는 것은 Workers Logs 가 헤더 값을 저장하기 때문입니다.
+`GET /api/agent` 는 `{ access, byok }` 만 돌려주고(no-store, 모델 호출 없음) 랜딩 배지와
 채팅 입력창 잠금이 이 값을 씁니다. 바꾸려면 `npx wrangler secret put AGENT_ACCESS`,
 재배포 없이 다음 요청부터 적용됩니다.
+
+### 방문자 키 BYOK (2026-11-16)
+
+- `AGENT_BYOK=off` 면 403 `BYOK_DISABLED`, 그 밖의 값이나 빈 값이면 받습니다.
+- 키 모양은 `^sk-[A-Za-z0-9_-]{20,300}$`(아니면 400 `KEY_INVALID`). 브라우저도 같은 규칙으로 거릅니다.
+- 브라우저는 키를 sessionStorage(`moa-openai-key`)에만 두고 채팅 요청 본문에 실어 보냅니다.
+- 서버는 요청마다 `getLlmConfig(env, apiKey)` 로 설정을 만들고(공급자는 늘 openai, `LLM_MODEL_*`
+  재정의는 운영자 공급자도 openai 일 때만), 그 설정의 Runner 는 캐시하지 않습니다. 도구의 직접
+  호출은 `ctx.llm` 으로 같은 설정을 받습니다.
+- 키 오류는 `KEY_REJECTED` · `KEY_QUOTA` · `KEY_NO_MODEL` 로 알리고(`provider-errors.ts`),
+  로그는 `redactSecrets`(`lib/redact.ts`)로 키 모양을 가립니다. 시작 로그에는 `key=user|operator` 만 남깁니다.
+- 키를 바꾸면 대화 사슬(`lastResponseId`)은 다른 OpenAI 계정에 있으므로 클라이언트가 끊습니다.
 
 ### 요청 제한
 
@@ -565,7 +583,7 @@ OpenNext는 빌드 시점에 `.env*`를 읽어 `.open-next/cloudflare/next-env.m
 ## 검증 방법
 
 ```bash
-npm run check          # typecheck + vitest 356개 + next build (webpack)
+npm run check          # typecheck + vitest 372개 + next build (webpack)
 npm run verify:local   # cf:preview 대상 4종 하네스 (browser 16 / a11y 21 / checkmarks 7 / e2e 33)
 npm run verify:prod    # 프로덕션 a11y + e2e (실과금, 배포 후 1회)
 npm run check:models   # 설정된 모델이 실제로 호출되는지 확인 (실과금)

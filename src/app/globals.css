@@ -166,6 +166,15 @@ html.light .hero-glow::after {
 .animate-rise {
   animation: rise 0.5s cubic-bezier(0.16, 1, 0.3, 1) both;
 }
+/* 제목 · 부제는 움직이기만 하고 투명하게 시작하지 않습니다. 투명한 글은 LCP 후보가 되지 못해 폰에서 LCP 가
+   늦게 뜬 안내 한 줄로 밀렸습니다(4.3~5.1초, 2026-11-16 기기 점검) */
+@keyframes rise-move {
+  from { transform: translateY(14px); }
+  to { transform: translateY(0); }
+}
+.animate-rise-move {
+  animation: rise-move 0.5s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
 
 /* ── Drawer slide ── */
 @keyframes slide-down {
@@ -209,6 +218,7 @@ html.light .custom-scrollbar::-webkit-scrollbar-thumb:hover {
 @media (prefers-reduced-motion: reduce) {
   .animate-in,
   .animate-rise,
+  .animate-rise-move,
   .drawer-enter {
     animation: none !important;
   }
@@ -591,12 +601,32 @@ body:has(.landing) {
   border-radius: 9999px;
   opacity: 0;
   box-shadow: 0 0 6px currentColor;
-  animation: lp-rise var(--dur) linear var(--delay) infinite;
+  animation: lp-rise-r var(--dur) linear var(--delay) infinite;
 }
-@keyframes lp-rise {
+.lp-particle[data-drift="l"] {
+  animation-name: lp-rise-l;
+}
+/* 키프레임 안에 CSS 변수를 쓰면 Chrome 이 GPU 합성으로 넘기지 못해 알갱이 30개를 매 프레임 메인 스레드에서
+   다시 계산했습니다. 옆으로 흐르는 폭을 고정한 두 벌로 나눴습니다 */
+@keyframes lp-rise-r {
   0% { transform: translate3d(0, 0, 0); opacity: 0; }
   15%, 80% { opacity: 0.85; }
-  100% { transform: translate3d(var(--dx), -160px, 0); opacity: 0; }
+  100% { transform: translate3d(16px, -160px, 0); opacity: 0; }
+}
+@keyframes lp-rise-l {
+  0% { transform: translate3d(0, 0, 0); opacity: 0; }
+  15%, 80% { opacity: 0.85; }
+  100% { transform: translate3d(-16px, -160px, 0); opacity: 0; }
+}
+
+/* 화면 밖 구역의 끝없는 애니메이션은 멈춥니다(`usePauseOffscreen` 이 data-offscreen 을 붙임) */
+[data-offscreen="true"] .lp-particle,
+[data-offscreen="true"] .marquee-track,
+[data-offscreen="true"] .morph-float,
+[data-offscreen="true"] .morph-shadow,
+[data-offscreen="true"] .animate-pulse,
+[data-offscreen="true"] .animate-bounce {
+  animation-play-state: paused;
 }
 
 @media (prefers-reduced-motion: reduce) {

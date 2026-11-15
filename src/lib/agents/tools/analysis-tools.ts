@@ -22,7 +22,6 @@ import { ctxOf, type AppContext } from '../context';
 import { fence, inlineValue } from '../sanitize';
 import { hasFabricatedNumber } from '../fabrication';
 import { callJson } from '../openai-client';
-import { MODEL_CONFIG } from '../model-config';
 import type { RunContext } from '@openai/agents';
 
 type Ctx = RunContext<AppContext> | undefined;
@@ -146,7 +145,7 @@ Shape:
        * 경량 모델이 경력 한 줄을 조용히 빠뜨리면 사용자는 알아채지 못한 채
        * 빠진 이력서로 지원하게 됩니다. 임포트당 한 번뿐인 호출이라
        * 비용 차이보다 누락 위험이 훨씬 비쌉니다. */
-      model: MODEL_CONFIG.standard,
+      llm: ctx.llm,
       maxTokens: 4_000,
       signal: ctx.signal,
     });
@@ -259,7 +258,7 @@ Return JSON:
     const payload = fence('RESUME', toPlainText(doc), { maxLength: MAX_ATS_SCAN_CHARS });
 
     const llm = await callJson(LlmScoreSchema, system, payload, {
-      model: MODEL_CONFIG.standard,
+      llm: ctx.llm,
       maxTokens: 2_000,
       signal: ctx.signal,
     });

@@ -18,6 +18,26 @@ export function useReducedMotion(): boolean {
 }
 
 /** 요소가 화면에 들어왔는가. once면 한 번 true가 된 뒤 관찰을 멈춥니다. */
+/**
+ * 요소가 화면 밖에 있는 동안 `data-offscreen="true"` 를 붙입니다. globals.css 가 그 안의 끝없는
+ * 애니메이션을 멈춥니다. React 상태를 거치지 않아 스크롤 중에 다시 그리지 않습니다.
+ */
+export function usePauseOffscreen<T extends HTMLElement>(): RefObject<T | null> {
+  const ref = useRef<T>(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const io = new IntersectionObserver((entries) => {
+      const entry = entries[entries.length - 1];
+      if (entry.isIntersecting) el.removeAttribute("data-offscreen");
+      else el.setAttribute("data-offscreen", "true");
+    });
+    io.observe(el);
+    return () => io.disconnect();
+  }, []);
+  return ref;
+}
+
 export function useInView<T extends Element>(
   { once = true, rootMargin = "0px 0px -12% 0px" }: { once?: boolean; rootMargin?: string } = {},
 ): [RefObject<T | null>, boolean] {

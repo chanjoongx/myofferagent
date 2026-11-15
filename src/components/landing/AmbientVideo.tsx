@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useInView, useReducedMotion } from "./hooks";
 
 export interface VideoSource {
@@ -30,6 +30,23 @@ export default function AmbientVideo({
   const [wrapRef, inView] = useInView<HTMLDivElement>({ once: false, rootMargin: "10% 0px" });
   const videoRef = useRef<HTMLVideoElement>(null);
   const reduce = useReducedMotion();
+  /* 포스터는 화면 한 높이 안으로 들어올 때 붙입니다. 숨은 요소(폰의 고정 패널)는 들어오지 않으므로 받지 않습니다 */
+  const [posterOn, setPosterOn] = useState(false);
+  useEffect(() => {
+    const el = wrapRef.current;
+    if (!el || posterOn) return;
+    const io = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          setPosterOn(true);
+          io.disconnect();
+        }
+      },
+      { rootMargin: "100% 0px" },
+    );
+    io.observe(el);
+    return () => io.disconnect();
+  }, [wrapRef, posterOn]);
 
   useEffect(() => {
     const v = videoRef.current;
@@ -48,7 +65,7 @@ export default function AmbientVideo({
       <video
         ref={videoRef}
         className="h-full w-full object-cover"
-        poster={poster}
+        poster={posterOn ? poster : undefined}
         muted
         loop
         playsInline

@@ -17,7 +17,7 @@ import 'server-only';
  */
 
 import type { z } from 'zod';
-import { getLlmConfig, type ReasoningEffort } from './llm-config';
+import { getLlmConfig, type LlmConfig, type ReasoningEffort } from './llm-config';
 
 const MAX_RETRIES = 2;
 const RETRY_BASE_MS = 800;
@@ -25,7 +25,10 @@ const REQUEST_TIMEOUT_MS = 45_000;
 /* 주소와 키는 공급자 설정(llm-config.ts)에서 호출마다 읽습니다. */
 
 export interface CallOptions {
-  model: string;
+  /** 비우면 공급자 설정(llm, 없으면 환경)의 standard 모델 */
+  model?: string;
+  /** 요청별 공급자 설정(방문자 키 등). 비우면 환경에서 읽습니다 */
+  llm?: LlmConfig;
   /** 생성 다양성. 신형 추론 모델은 거부할 수 있어 기본은 미전송입니다. */
   temperature?: number;
   /** 응답 상한. 신형 모델은 `max_completion_tokens`를 씁니다. */
@@ -120,13 +123,14 @@ export async function callText(
   userMessage: string,
   options: CallOptions,
 ): Promise<string> {
-  const llm = getLlmConfig();
+  const llm = options.llm ?? getLlmConfig();
+  const model = options.model ?? llm.models.standard;
   const apiKey = llm.apiKey;
   if (!apiKey) throw new Error(`${llm.apiKeyEnv}가 설정되지 않았습니다`);
   const apiUrl = `${llm.baseURL}/chat/completions`;
 
   const body: RequestBody = {
-    model: options.model,
+    model,
     messages: [
       { role: 'system', content: systemPrompt },
       { role: 'user', content: userMessage },
@@ -191,7 +195,7 @@ export async function callText(
       if (bad && repairsLeft > 0 && Object.hasOwn(body, bad)) {
         delete (body as unknown as Record<string, unknown>)[bad];
         repairsLeft--;
-        console.warn(`[openai] '${bad}' 미지원 — 제거 후 재시도 (model=${options.model})`);
+        console.warn(`[openai] '${bad}' 미지원: 제거 후 재시도 (model=${model})`);
         attempt--;
         continue;
       }

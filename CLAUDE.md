@@ -42,12 +42,16 @@ curl -sS -D - -o /dev/null https://myofferagent.com/ | grep -i strict-transport
 # 새 빌드의 헤더/경로가 보이면 라이브. 안 보이면 이전 버전이 계속 서빙 중일 수 있음.
 ```
 
-**마지막 스냅샷 (2026-11-15):** 공개 AI 사용을 임시로 막고 첫 화면과 파이프라인을 고도화했다
+**마지막 스냅샷 (2026-11-15 · 11-16):** 공개 AI 사용을 임시로 막고 첫 화면과 파이프라인을 고도화했다
 (운영자 개인 키로 과금되는 비용을 누가 부담할지 정하기 전까지 닫아 두기로 한 결정).
 - **AI 사용 스위치** `AGENT_ACCESS`(`src/lib/access.ts`): 기본 closed(503 `AGENT_CLOSED`),
-  invite(`x-invite-code` == `AGENT_INVITE_CODE`, 공백 없는 ASCII 12자 이상), open. `GET /api/agent` 가
+  invite(본문 `inviteCode` == `AGENT_INVITE_CODE`, 공백 없는 ASCII 12자 이상), open. `GET /api/agent` 가
   상태를 돌려주고 채팅 입력창 · 보내기 · 첨부 · 다시 시도 버튼이 잠긴다(`AccessNotice`).
-  **배포하면 시크릿을 넣기 전까지 AI 가 닫힌 채로 나간다.**
+  **배포하면 시크릿을 넣기 전까지 운영자 키는 닫힌 채로 나간다.**
+- **방문자 키 BYOK (2026-11-16)**: 본문 `apiKey`(OpenAI 키)가 있으면 `AGENT_ACCESS` 와 상관없이 그 키로
+  돈다(과금은 키 주인). 키는 브라우저 sessionStorage 에만 두고 서버는 저장 · 기록하지 않는다(`lib/redact.ts`).
+  `AGENT_BYOK=off` 로 끈다. 그래서 지금 프로덕션은 운영자 키 닫힘 + 방문자 키 받음. 초대 코드와 키를
+  헤더가 아니라 본문으로 받는 이유는 Workers Logs 가 헤더 값을 저장하기 때문(2026-11-16 실측).
 - **모델 공급자 전환** `LLM_PROVIDER=openai|meta`(`llm-config.ts` · `runner.ts`). Meta 는 OpenAI 호환
   (`https://api.meta.ai/v1`, muse-spark-1.3). 실측과 기본 추론 강도는 TECHNICAL.md §3.
 - **랜딩 개편**: 스크롤형 다크 랜딩(`components/landing/`). 히어로는 코드로 그린 카드
@@ -57,13 +61,18 @@ curl -sS -D - -o /dev/null https://myofferagent.com/ | grep -i strict-transport
   (`lib/locale-path.ts`, `app/ko/*` 는 영어 페이지를 다시 내보냄). 언어는 localStorage 에 두지 않는다.
   내부 링크는 `useLanguage().href()`. 로고는 번개에서 이력서 + 초록 체크로 바꿨다
   (`components/ui/BrandMark.tsx`, 파비콘 · apple-icon · OG 이미지가 같은 그림).
-- 검증: 유닛 **356** · browser **16** · a11y **21** (workerd, 2026-11-16). checkmarks **7** · e2e **33**
+- 검증: 유닛 **372** · browser **16** · a11y **21** (workerd, 2026-11-16). checkmarks **7** · e2e **33**
   은 2026-07-21 값(모델 호출이라 이번에 안 돌림). 두 하네스는 AI 가 닫혀 있으면 막힘 1건만
   보고 건너뛴다(`scripts/verify/access.mjs`).
 - 같은 날 전체 검토(서버 · 랜딩 두 갈래 리뷰) 반영: 초대 코드는 공백 없는 ASCII 만, 에이전트 정의에서 `model` 을
   빼 Runner 가 공급자 모델을 정함(`definitions.test.ts`), 빌드 검사가 구워진 `AGENT_ACCESS` 도 막음, 히어로
   카드는 숨은 탭에서 진행 막대와 함께 멈춤.
-- 다시 열기 전에 볼 것: 전체 하루 상한(D1 · Durable Object), Turnstile, BYOK 나 유료화(TECHNICAL.md §14).
+- 운영자 키를 다시 열기 전에 볼 것: 전체 하루 상한(D1 · Durable Object), Turnstile, 유료화(TECHNICAL.md §14).
+  녹화 데모와 대화당 비용 측정은 기능을 더 고도화한 뒤에 한다(2026-11-16 CJ 결정, 모델 호출이라 그때 승인).
+- 기기 · 성능 점검(2026-11-16): 폰 서랍 기술 칸 2px, 터치에서 안 보이던 복사 단추, 1920 이상 제목 4줄,
+  1600 미만에서 구역 번호가 본문을 가림, Firefox CSP eval 경고를 고쳤다. 랜딩 성능 규칙은
+  TECHNICAL.md §8 Landing page(키프레임 안 `var()` 금지 · 블러 금지 · 화면 밖 애니메이션 멈춤 ·
+  `/agent` 링크는 `AppLink`).
 
 **이전 스냅샷 (2026-07-21):** 감사 + 수리에 이어 제품 개선 라운드 반영:
 랜딩 한 화면 리디자인, 전 에이전트 날짜 그라운딩(dateRule) + Job Scout 신선도
@@ -98,6 +107,7 @@ git push origin main
 - **런타임 시크릿**: 키와 설정은 Worker 시크릿에만 산다(`npx wrangler secret put <이름>`).
   빌드 환경변수에는 절대 두지 않는다. 바꾸면 재배포 없이 다음 요청부터 적용된다.
   - `AGENT_ACCESS` (closed 기본 · invite · open) · `AGENT_INVITE_CODE` (invite 일 때, 공백 없는 ASCII 12자 이상)
+  - `AGENT_BYOK` (빈 값이면 방문자 키 받음 · off 면 거절)
   - `LLM_PROVIDER` (openai 기본 · meta) · `OPENAI_API_KEY` / `META_API_KEY`
   - 선택: `LLM_MODEL_STANDARD` · `LLM_MODEL_FAST` · `LLM_REASONING_EFFORT`
   - 로컬(`.env.local`)에는 검증용으로 `AGENT_ACCESS=open` 을 둔다. `cf-build.mjs` 가 빌드 동안
@@ -115,7 +125,7 @@ git push origin main
 ### 푸시 전 필수 게이트 (순서대로)
 
 ```bash
-npm run check          # typecheck + vitest 356 + next build (webpack). workerd는 검증 못 함
+npm run check          # typecheck + vitest 372 + next build (webpack). workerd는 검증 못 함
 npm run cf:preview     # 실제 workerd, http://localhost:8787 (다른 터미널에서 유지)
 npm run verify:local   # 하네스 4종: browser 16 / a11y 21 / checkmarks 7 / e2e 33 (.env.local 에 AGENT_ACCESS=open 필요)
 # 의존성을 바꿨다면:
@@ -156,6 +166,8 @@ npm run verify:prod    # 배포 후 프로덕션 a11y + e2e (실과금, 최종 1
 - `npx next start` 를 멈춰도 **node 자식이 포트를 잡은 채 옛 빌드를 계속 내준다**(새 빌드 뒤
   CSS · JS 가 404 · text/plain 으로 깨져 보임). `Get-NetTCPConnection -LocalPort <포트>` 로
   주인을 찾아 정리한다.
+- Git Bash 에서 node 스크립트에 `/` 로 시작하는 인자를 주면 `C:/Program Files/Git/...` 로 바뀐다.
+  `MSYS_NO_PATHCONV=1` 을 앞에 붙인다(2026-11-16 성능 스크립트에서 실측).
 - 랜딩의 IntersectionObserver 연출은 `next dev` 에서 CSP `unsafe-eval` 위반으로 하이드레이션이
   안 돼 멈춰 보인다. 화면 확인은 `next build` 뒤 `next start` 나 `cf:preview` 로 한다.
 

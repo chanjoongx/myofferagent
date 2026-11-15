@@ -30,7 +30,9 @@ const BASE =
   'focus:border-accent/50 focus:bg-surface/40 ' +
   /* placeholder는 장식이 아니라 **필드 설명**입니다 (이름/이메일/학교…).
    * /40은 대비 1.62:1로 WCAG AA(4.5:1)에 한참 못 미쳤습니다. */
-  'placeholder:text-text-secondary placeholder:italic';
+  'placeholder:text-text-secondary placeholder:italic ' +
+  /* 손가락으로 누를 때 20px 은 작아 위아래를 2px 씩 늘립니다(24px, 마우스 화면은 그대로) */
+  'pointer-coarse:py-0.5';
 
 export default function EditableText({
   value,
@@ -42,17 +44,39 @@ export default function EditableText({
 }: EditableTextProps) {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
-  /** textarea 높이를 내용에 맞춰 조정 */
+  /** textarea 높이를 내용에 맞춰 조정. 숨은 상태(폰의 닫힌 서랍)에서는 scrollHeight 가 0 이라 재지 않습니다 */
   const autoSize = useCallback(() => {
     const el = textareaRef.current;
     if (!el) return;
     el.style.height = 'auto';
-    el.style.height = `${el.scrollHeight}px`;
+    if (el.scrollHeight > 0) el.style.height = `${el.scrollHeight}px`;
   }, []);
 
   useEffect(() => {
     if (multiline) autoSize();
   }, [value, multiline, autoSize]);
+
+  /* 서랍이 열리거나 화면 너비가 바뀌면 줄바꿈이 달라지므로 다시 잽니다. 폰에서 닫힌 서랍 안에서 처음 재면
+     높이가 0 으로 남아 기술 칸이 2px 로 접혔습니다(2026-11-16 기기 점검). 높이를 바꾸면 관찰이 다시 오므로
+     너비가 바뀔 때만, 다음 프레임에 잽니다 */
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!multiline || !el || typeof ResizeObserver === 'undefined') return;
+    let lastWidth = el.clientWidth;
+    let frame = 0;
+    const ro = new ResizeObserver(() => {
+      const width = el.clientWidth;
+      if (width === lastWidth) return;
+      lastWidth = width;
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(autoSize);
+    });
+    ro.observe(el);
+    return () => {
+      ro.disconnect();
+      cancelAnimationFrame(frame);
+    };
+  }, [multiline, autoSize]);
 
   const handleChange = (e: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
     onChange(e.target.value);

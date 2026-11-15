@@ -1,4 +1,5 @@
 import { Asterisk } from "lucide-react";
+import { usePauseOffscreen } from "./hooks";
 
 /* 직무와 도시 이름이 흐르는 띠. 장식이라 통째로 보조 기술에서 숨깁니다. */
 
@@ -32,8 +33,9 @@ function Track({ items, reverse, className }: { items: string[]; reverse?: boole
 }
 
 export default function Marquee() {
+  const ref = usePauseOffscreen<HTMLElement>();
   return (
-    <section aria-hidden="true" className="relative select-none overflow-hidden border-y border-surface-border py-8 sm:py-10">
+    <section ref={ref} aria-hidden="true" className="relative select-none overflow-hidden border-y border-surface-border py-8 sm:py-10">
       <Track items={ROLES} className="text-3xl font-semibold tracking-tight sm:text-5xl lg:text-6xl" />
       <Track items={CITIES} reverse className="text-outline mt-4 text-3xl font-semibold tracking-tight sm:text-5xl lg:text-6xl" />
       <div className="pointer-events-none absolute inset-y-0 left-0 w-24 bg-gradient-to-r from-surface to-surface/0" />

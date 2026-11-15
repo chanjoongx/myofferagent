@@ -23,7 +23,7 @@ const check = (name, pass, detail = '') => {
 };
 
 const browser = await chromium.launch();
-// 이 하네스는 한국어 라벨('이름', '메시지를 입력하세요...')로 찾으므로 /ko/agent 를 엽니다
+// 이 하네스는 한국어 라벨('이름', '메시지 입력')로 찾으므로 /ko/agent 를 엽니다
 // (언어는 주소로 정합니다). 날짜 같은 브라우저 형식도 한국어로 맞춰 둡니다.
 const page = await browser.newPage({ locale: 'ko-KR' });
 
@@ -54,7 +54,7 @@ check('PDF 생성됨', pdfBuffer.length > 1000, `${pdfBuffer.length} bytes`);
 console.log('\n\x1b[1m═══ 2. /agent 로드 + CSP ═══\x1b[0m');
 await page.goto(`${BASE}/ko/agent`, { waitUntil: 'networkidle' });
 
-check('페이지 로드', await page.getByPlaceholder('메시지를 입력하세요...').isVisible());
+check('페이지 로드', await page.getByPlaceholder('메시지 입력').isVisible());
 check('이력서 패널 렌더', await page.getByLabel('이름', { exact: true }).first().isVisible().catch(() => false));
 check('CSP 위반 없음', cspViolations.length === 0, cspViolations.slice(0, 2).join(' | '));
 

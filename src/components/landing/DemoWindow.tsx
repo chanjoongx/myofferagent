@@ -41,7 +41,7 @@ export default function DemoWindow() {
 
         <div
           ref={ref}
-          className="mx-auto mt-16 max-w-5xl overflow-hidden rounded-[1.75rem] border border-surface-border bg-surface-elevated/80 shadow-[0_40px_160px_-40px] shadow-accent/30 backdrop-blur"
+          className="mx-auto mt-16 max-w-5xl overflow-hidden rounded-[1.75rem] border border-surface-border bg-surface-elevated shadow-[0_40px_160px_-40px] shadow-accent/30"
         >
           {/* 창 머리 */}
           <div className="flex items-center gap-2 border-b border-surface-border px-5 py-3.5">

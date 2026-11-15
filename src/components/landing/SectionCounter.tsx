@@ -24,7 +24,7 @@ export default function SectionCounter() {
   return (
     <div
       aria-hidden="true"
-      className={`pointer-events-none fixed bottom-7 right-8 z-40 hidden items-center gap-3 font-mono text-[11px] text-text-secondary transition-opacity duration-300 lg:flex ${
+      className={`pointer-events-none fixed bottom-7 right-8 z-40 hidden items-center gap-3 font-mono text-[11px] text-text-secondary transition-opacity duration-300 min-[1600px]:flex ${
         atFooter ? "opacity-0" : "opacity-100"
       }`}
     >

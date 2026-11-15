@@ -42,8 +42,9 @@ node scripts/verify/e2e.mjs              http://localhost:8787 all   # 시나리
 - 이 둘은 먼저 `GET /api/agent` 로 AI 사용 상태를 봅니다(`access.mjs`, 2026-11-15).
   `closed` 이거나 `invite` 인데 하네스 쪽 환경변수 `AGENT_INVITE_CODE` 가 없으면,
   POST 가 기대한 코드(503 `AGENT_CLOSED` · 403 `INVITE_REQUIRED`)로 막히는지 한 건만
-  확인하고(모델 호출 없음) 시나리오는 건너뜁니다. 코드가 있으면 `x-invite-code` 로
-  붙여 그대로 돌립니다. 그래서 AI 가 닫힌 프로덕션에서 `verify:prod` 의 e2e 는 1/1 로 끝납니다.
+  확인하고(모델 호출 없음) 시나리오는 건너뜁니다. 코드가 있으면 요청 본문의 `inviteCode` 로
+  붙여 그대로 돌립니다. 환경변수 `AGENT_TEST_API_KEY`(OpenAI 키)가 있으면 상태와 상관없이
+  그 키로(BYOK) 돌리고, 과금은 그 키에 갑니다. 그래서 AI 가 닫힌 프로덕션에서 `verify:prod` 의 e2e 는 1/1 로 끝납니다.
 - 로컬 workerd 에서 전부 돌리려면 `.env.local` 에 `AGENT_ACCESS=open` 이 있어야 합니다
   (`wrangler dev` 가 `.env.local` 을 읽습니다). 없으면 기본값 closed 라 위처럼 건너뜁니다.
   `browser.mjs` 와 `verify-a11y.mjs` 는 모델을 부르지 않아 상태와 상관없이 돕니다

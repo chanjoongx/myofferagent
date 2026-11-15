@@ -12,7 +12,7 @@ const SCENARIO = process.argv[3] || 'all';
 
 // AI 가 닫혀 있으면 막힘만 확인하고 시나리오를 건너뜁니다 (access.mjs)
 const ACCESS = await prepareAgentAccess(BASE, 'e2e');
-const ACCESS_HEADERS = ACCESS.headers;
+const ACCESS_BODY = ACCESS.body;
 
 const c = {
   dim: (s) => `\x1b[2m${s}\x1b[0m`,
@@ -32,12 +32,13 @@ async function turn(state, message, opts = {}) {
     ...(state.lastResponseId ? { lastResponseId: state.lastResponseId } : {}),
     ...(state.activeAgent ? { activeAgentName: state.activeAgent } : {}),
     ...(opts.resumeText ? { resumeText: opts.resumeText } : {}),
+    ...ACCESS_BODY,
   };
 
   const started = Date.now();
   const res = await fetch(`${BASE}/api/agent`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...ACCESS_HEADERS },
+    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   });
 

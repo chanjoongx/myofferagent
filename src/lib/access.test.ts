@@ -2,13 +2,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('server-only', () => ({}));
 
-import { checkAgentAccess, getAgentAccess, safeEqual } from './access';
+import { decideAccess, getAgentAccess, isByokEnabled, safeEqual } from './access';
 
-const req = (code?: string) =>
-  new Request('https://example.test/api/agent', {
-    method: 'POST',
-    headers: code === undefined ? {} : { 'x-invite-code': code },
-  });
+const KEY = 'sk-proj-' + 'a1B2c3D4e5F6g7H8i9J0_-kLmN';
+
+const denial = (body: Parameters<typeof decideAccess>[0]) => {
+  const d = decideAccess(body);
+  return d.ok ? null : d.denial;
+};
 
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -35,43 +36,72 @@ describe('getAgentAccess', () => {
   });
 });
 
-describe('checkAgentAccess', () => {
+describe('decideAccess: operator key', () => {
   it('denies everything while closed', () => {
     vi.stubEnv('AGENT_ACCESS', 'closed');
     vi.stubEnv('AGENT_INVITE_CODE', 'correct-horse-battery');
-    expect(checkAgentAccess(req('correct-horse-battery'))).toBe('AGENT_CLOSED');
+    expect(denial({ inviteCode: 'correct-horse-battery' })).toBe('AGENT_CLOSED');
   });
 
   it('allows everyone when open', () => {
     vi.stubEnv('AGENT_ACCESS', 'open');
-    expect(checkAgentAccess(req())).toBeNull();
+    expect(decideAccess({})).toEqual({ ok: true, grant: { keySource: 'operator' } });
   });
 
-  it('invite mode needs the exact code', () => {
+  it('invite mode needs the exact code from the body', () => {
     vi.stubEnv('AGENT_ACCESS', 'invite');
     vi.stubEnv('AGENT_INVITE_CODE', 'correct-horse-battery');
-    expect(checkAgentAccess(req('correct-horse-battery'))).toBeNull();
-    expect(checkAgentAccess(req(' correct-horse-battery '))).toBeNull();
-    expect(checkAgentAccess(req('correct-horse-batter'))).toBe('INVITE_REQUIRED');
-    expect(checkAgentAccess(req(''))).toBe('INVITE_REQUIRED');
-    expect(checkAgentAccess(req())).toBe('INVITE_REQUIRED');
+    expect(denial({ inviteCode: 'correct-horse-battery' })).toBeNull();
+    expect(denial({ inviteCode: ' correct-horse-battery ' })).toBeNull();
+    expect(denial({ inviteCode: 'correct-horse-batter' })).toBe('INVITE_REQUIRED');
+    expect(denial({ inviteCode: '' })).toBe('INVITE_REQUIRED');
+    expect(denial({ inviteCode: 42 })).toBe('INVITE_REQUIRED');
+    expect(denial({})).toBe('INVITE_REQUIRED');
   });
 
-  it('treats a missing or short invite code as not configured', () => {
+  it('treats a missing, short or non-ASCII configured code as not configured', () => {
     vi.stubEnv('AGENT_ACCESS', 'invite');
     vi.stubEnv('AGENT_INVITE_CODE', '');
-    expect(checkAgentAccess(req(''))).toBe('INVITE_REQUIRED');
+    expect(denial({ inviteCode: '' })).toBe('INVITE_REQUIRED');
     vi.stubEnv('AGENT_INVITE_CODE', 'short');
-    expect(checkAgentAccess(req('short'))).toBe('INVITE_REQUIRED');
+    expect(denial({ inviteCode: 'short' })).toBe('INVITE_REQUIRED');
+    vi.stubEnv('AGENT_INVITE_CODE', 'correct horse battery');
+    expect(denial({ inviteCode: 'correct horse battery' })).toBe('INVITE_REQUIRED');
+  });
+});
+
+describe('decideAccess: visitor key (BYOK)', () => {
+  it('is on by default and only `off` turns it off', () => {
+    vi.stubEnv('AGENT_BYOK', '');
+    expect(isByokEnabled()).toBe(true);
+    vi.stubEnv('AGENT_BYOK', 'no');
+    expect(isByokEnabled()).toBe(true);
+    vi.stubEnv('AGENT_BYOK', ' OFF ');
+    expect(isByokEnabled()).toBe(false);
   });
 
-  it('treats a code with spaces or non-ASCII characters as not configured', () => {
-    // 브라우저가 헤더로 보낼 수 없는 코드라 맞출 방법이 없습니다
-    vi.stubEnv('AGENT_ACCESS', 'invite');
-    vi.stubEnv('AGENT_INVITE_CODE', 'correct horse battery');
-    expect(checkAgentAccess(req('correct horse battery'))).toBe('INVITE_REQUIRED');
-    vi.stubEnv('AGENT_INVITE_CODE', '초대코드초대코드초대코드');
-    expect(checkAgentAccess(req('abc'))).toBe('INVITE_REQUIRED');
+  it('uses the visitor key even while the operator key is closed', () => {
+    vi.stubEnv('AGENT_ACCESS', 'closed');
+    expect(decideAccess({ apiKey: ` ${KEY} ` })).toEqual({ ok: true, grant: { keySource: 'user', apiKey: KEY } });
+  });
+
+  it('prefers the visitor key over an open operator key', () => {
+    vi.stubEnv('AGENT_ACCESS', 'open');
+    const d = decideAccess({ apiKey: KEY });
+    expect(d.ok && d.grant.keySource).toBe('user');
+  });
+
+  it('rejects keys that do not look like OpenAI keys', () => {
+    vi.stubEnv('AGENT_ACCESS', 'open');
+    for (const bad of ['sk-short', 'pk-' + 'a'.repeat(30), 'sk-' + 'a'.repeat(20) + ' b', 'sk-' + 'ㅁ'.repeat(25)]) {
+      expect(denial({ apiKey: bad })).toBe('KEY_INVALID');
+    }
+  });
+
+  it('refuses visitor keys when BYOK is off, without falling back to the operator key', () => {
+    vi.stubEnv('AGENT_ACCESS', 'open');
+    vi.stubEnv('AGENT_BYOK', 'off');
+    expect(denial({ apiKey: KEY })).toBe('BYOK_DISABLED');
   });
 });
 

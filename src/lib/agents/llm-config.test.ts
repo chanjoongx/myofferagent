@@ -48,3 +48,31 @@ describe('getLlmConfig', () => {
     expect(getLlmConfig({ OPENAI_API_KEY: '   ' }).apiKey).toBeUndefined();
   });
 });
+
+describe('getLlmConfig with a visitor key (BYOK)', () => {
+  const KEY = 'sk-proj-visitorkey1234567890';
+
+  it('uses the visitor key on OpenAI and marks it as the user key', () => {
+    const c = getLlmConfig({ OPENAI_API_KEY: 'sk-operator' }, KEY);
+    expect(c.provider).toBe('openai');
+    expect(c.apiKey).toBe(KEY);
+    expect(c.keySource).toBe('user');
+    expect(getLlmConfig({ OPENAI_API_KEY: 'sk-operator' }).keySource).toBe('operator');
+  });
+
+  it('stays on OpenAI defaults when the operator runs Meta', () => {
+    const c = getLlmConfig(
+      { LLM_PROVIDER: 'meta', META_API_KEY: 'm', LLM_MODEL_STANDARD: 'muse-spark-1.3', LLM_REASONING_EFFORT: 'minimal' },
+      KEY,
+    );
+    expect(c.baseURL).toBe('https://api.openai.com/v1');
+    expect(c.models.standard).toBe('gpt-5.5');
+    expect(c.agentReasoning).toBeUndefined();
+    expect(c.rawReasoning).toBeUndefined();
+  });
+
+  it('follows the operator model choice when the operator also runs OpenAI', () => {
+    const c = getLlmConfig({ LLM_MODEL_STANDARD: 'gpt-5.4-mini' }, KEY);
+    expect(c.models.standard).toBe('gpt-5.4-mini');
+  });
+});

@@ -22,6 +22,7 @@
 import type { Locale } from '@/lib/i18n';
 import type { ATSAnalysis, MatchAnalysis, JobSearchResult } from '@/lib/types';
 import { emptyResume, type ResumeDocument } from '@/lib/resume/schema';
+import type { LlmConfig } from './llm-config';
 
 export interface AppContext {
   /** 이력서 정본. 도구가 직접 수정합니다. */
@@ -29,6 +30,12 @@ export interface AppContext {
 
   /** 응답 언어 — 동적 instructions가 참조합니다. */
   locale: Locale;
+
+  /**
+   * 이 요청의 공급자 설정. 방문자 키(BYOK)면 도구의 직접 호출도 그 키로 가야 하므로 여기 싣습니다.
+   * 비어 있으면 도구가 환경(운영자 설정)에서 읽습니다(단위 테스트).
+   */
+  llm?: LlmConfig;
 
   /**
    * 요청 취소 신호.
@@ -59,11 +66,13 @@ export function createContext(init: {
   resume?: ResumeDocument;
   locale?: Locale;
   signal?: AbortSignal;
+  llm?: LlmConfig;
 }): AppContext {
   return {
     resume: init.resume ?? emptyResume(),
     locale: init.locale ?? 'en',
     signal: init.signal,
+    llm: init.llm,
     resumeTouched: false,
     emitted: { ats: null, jobs: null, match: null },
   };

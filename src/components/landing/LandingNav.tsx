@@ -1,7 +1,9 @@
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { usePathname } from "next/navigation";
+import { useEffect, useState, type MouseEvent } from "react";
 import { Languages } from "lucide-react";
 import { BrandMark } from "@/components/ui/BrandMark";
+import AppLink from "./AppLink";
 import { useLanguage } from "@/lib/i18n-context";
 
 const LINKS = [
@@ -14,6 +16,20 @@ const LINKS = [
 export default function LandingNav() {
   const { locale, setLocale, href, t } = useLanguage();
   const [scrolled, setScrolled] = useState(false);
+  const pathname = usePathname();
+
+  /* 같은 주소의 링크는 Next 가 아무것도 하지 않으므로, 첫 화면에서 로고를 누르면 직접 맨 위로 올립니다.
+     새 탭 열기(Ctrl · Cmd · 가운데 단추)는 브라우저에 그대로 맡깁니다 */
+  const onLogoClick = (e: MouseEvent<HTMLAnchorElement>) => {
+    if (pathname !== href("/")) return;
+    if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    e.preventDefault();
+    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    window.scrollTo({ top: 0, behavior: reduce ? "auto" : "smooth" });
+    if (window.location.hash) {
+      window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search);
+    }
+  };
 
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 24);
@@ -27,15 +43,17 @@ export default function LandingNav() {
 
   return (
     <header
-      className={`fixed inset-x-0 top-0 z-50 transition-[background-color,border-color,backdrop-filter] duration-300 ${
+      className={`fixed inset-x-0 top-0 z-50 transition-[background-color,border-color] duration-300 ${
         scrolled
-          ? "border-b border-surface-border bg-surface/75 backdrop-blur-xl"
+          ? "border-b border-surface-border bg-surface/90"
           : "border-b border-transparent"
       }`}
     >
       <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-3 px-5 sm:gap-4 sm:px-8">
         <Link
           href={href("/")}
+          prefetch={false}
+          onClick={onLogoClick}
           className="flex shrink-0 items-center gap-2 whitespace-nowrap text-[15px] font-semibold tracking-tight text-text-primary"
           aria-label={t("nav.home")}
         >
@@ -63,12 +81,12 @@ export default function LandingNav() {
             <Languages className="hidden h-3.5 w-3.5 sm:block" />
             {locale === "ko" ? "EN" : "KO"}
           </button>
-          <Link
+          <AppLink
             href={href("/agent")}
             className="flex h-9 items-center whitespace-nowrap rounded-full bg-text-primary px-3.5 text-[13px] font-semibold text-surface transition hover:bg-accent sm:px-4 sm:text-sm"
           >
             {t("lp.nav.app")}
-          </Link>
+          </AppLink>
         </div>
       </div>
     </header>

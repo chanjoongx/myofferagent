@@ -32,7 +32,9 @@ import { routeIntent } from '@/lib/agents/routing';
 import { fence } from '@/lib/agents/sanitize';
 import { coerceResume } from '@/lib/resume/schema';
 import { checkRateLimit } from '@/lib/rate-limit';
-import { checkAgentAccess, getAgentAccess } from '@/lib/access';
+import { decideAccess, DENIAL_STATUS, getAgentAccess, isByokEnabled } from '@/lib/access';
+import { classifyUserKeyError } from '@/lib/agents/provider-errors';
+import { redactSecrets } from '@/lib/redact';
 import type {
   AgentRequest,
   AgentResponse,
@@ -121,7 +123,7 @@ function errorResponse(message: string, status: number): Response {
 
 export function GET(): Response {
   return Response.json(
-    { access: getAgentAccess() },
+    { access: getAgentAccess(), byok: isByokEnabled() },
     { headers: { 'Cache-Control': 'no-store' } },
   );
 }
@@ -147,11 +149,6 @@ export async function POST(req: Request): Promise<Response> {
 
     /* AI 사용 스위치. 레이트 리밋 뒤에 두어 초대 코드 추측도 분당 20회로 묶이고,
      * 본문을 읽기 전에 거절해 닫힌 동안에는 어떤 비용도 생기지 않습니다. */
-    const denial = checkAgentAccess(req);
-    if (denial) {
-      return errorResponse(denial, denial === 'AGENT_CLOSED' ? 503 : 403);
-    }
-
     /* ── 본문 크기 ──
      * content-length 헤더만 믿으면 안 됩니다. Transfer-Encoding: chunked면
      * 헤더가 아예 없어서 `Number(null ?? 0)` → 0 → 검사를 그냥 통과합니다.
@@ -173,6 +170,19 @@ export async function POST(req: Request): Promise<Response> {
     } catch {
       return errorResponse('Malformed JSON', 400);
     }
+    if (!body || typeof body !== 'object') {
+      return errorResponse('Malformed JSON', 400);
+    }
+
+    /* ── AI 사용 판정 ──
+     * 방문자 키(BYOK)와 초대 코드는 본문에 있으므로 본문을 읽은 뒤에 판정합니다(헤더는 Workers Logs 에
+     * 값이 남습니다). 모델 호출보다 앞이라 거절된 요청은 비용이 없습니다. 방문자 키는 이 요청의
+     * 공급자 설정에만 들어가고 로그 · 응답 어디에도 나가지 않습니다. */
+    const decision = decideAccess(body);
+    if (!decision.ok) {
+      return errorResponse(decision.denial, DENIAL_STATUS[decision.denial]);
+    }
+    const llm = getLlmConfig(undefined, decision.grant.keySource === 'user' ? decision.grant.apiKey : undefined);
 
     /* ── 메시지 배열 검증 ──
      * 원소가 객체이고 content가 문자열인지까지 확인합니다.
@@ -224,6 +234,7 @@ export async function POST(req: Request): Promise<Response> {
       resume: coerceResume(body.resumeDoc),
       locale: language,
       signal: abort.signal,
+      llm,
     });
 
     /* ── 시작 에이전트 결정 ── */
@@ -279,13 +290,13 @@ export async function POST(req: Request): Promise<Response> {
     console.log(
       `[POST /api/agent] session=${safeSession} agent=${startAgent.name} ` +
         `chained=${!!body.lastResponseId} items=${inputItems.length} locale=${language} ` +
-        `provider=${getLlmConfig().provider}`,
+        `provider=${llm.provider} key=${llm.keySource}`,
     );
 
     /* ── 스트리밍 실행 ──
      * `signal`을 넘겨야 사용자가 중지를 눌렀을 때 에이전트 루프와 OpenAI 요청이
      * 실제로 끊깁니다. 없으면 화면만 멈추고 서버는 끝까지 돌며 토큰을 태웁니다. */
-    const streamed = await getRunner().run(startAgent, inputItems, {
+    const streamed = await getRunner(llm).run(startAgent, inputItems, {
       context: ctx,
       stream: true,
       maxTurns: MAX_TURNS,
@@ -444,7 +455,7 @@ export async function POST(req: Request): Promise<Response> {
         } catch (err) {
           // 객체 전체를 찍으면 SDK 오류가 요청 조각(이력서 내용 포함)을 흘릴 수 있습니다.
           const name = err instanceof Error ? err.name : 'Error';
-          const detail = err instanceof Error ? err.message.slice(0, 300) : '';
+          const detail = err instanceof Error ? redactSecrets(err.message).slice(0, 300) : '';
           console.error(`[POST /api/agent] 스트림 오류: ${name} — ${detail}`);
 
           /* ⚠️ 오류가 나도 이력서 변경분은 반드시 돌려보냅니다.
@@ -453,12 +464,15 @@ export async function POST(req: Request): Promise<Response> {
           if (ctx.resumeTouched) {
             send({ type: 'resume', doc: ctx.resume });
           }
+          /* 방문자 키의 문제(오타 · 크레딧 · 모델 권한)는 본인이 고칠 수 있으니 코드로 알리고 화면이 번역합니다 */
+          const keyProblem = llm.keySource === 'user' ? classifyUserKeyError(err) : null;
           send({
             type: 'error',
             message:
-              language === 'en'
+              keyProblem ??
+              (language === 'en'
                 ? 'An unexpected error occurred. Please try again.'
-                : '알 수 없는 오류가 발생했습니다. 다시 시도해 주세요.',
+                : '알 수 없는 오류가 발생했습니다. 다시 시도해 주세요.'),
           });
         } finally {
           clearTimeout(deadline);
@@ -484,7 +498,7 @@ export async function POST(req: Request): Promise<Response> {
   } catch (err) {
     const name = err instanceof Error ? err.name : 'Error';
     // 키가 없는 것 같은 설정 오류는 사용자 입력이 없으니 메시지까지 남깁니다
-    const detail = err instanceof LlmConfigError ? `: ${err.message}` : '';
+    const detail = err instanceof LlmConfigError ? `: ${redactSecrets(err.message)}` : '';
     console.error(`[POST /api/agent] 오류: ${name}${detail}`);
     return errorResponse(
       language === 'en'

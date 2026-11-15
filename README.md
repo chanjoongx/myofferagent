@@ -46,11 +46,12 @@ hand off to the next when the conversation calls for it. Upload a resume PDF, ge
 100-point ATS score, search live postings, and draft a tailored cover letter without
 leaving the chat.
 
-> **Live site status (November 2026):** the AI chat on myofferagent.com is switched off for
-> now. Every model call is billed to the operator's own API key, so it stays closed until
-> there is a plan for who pays. The landing page, the resume editor and all exports still
-> work. To try the agents, run the project locally with your own key
-> ([Getting Started](#getting-started)).
+> **Live site status (November 2026):** on myofferagent.com the agents run on your own
+> OpenAI API key. Paste it into the chat; it stays in that browser tab, goes out only with
+> your messages, and the server neither stores nor logs it. OpenAI bills that key, web
+> searches included. The operator's own key is switched off until there is a plan for who
+> pays. The landing page, the resume editor and all exports work without a key, and you
+> can also run the project locally ([Getting Started](#getting-started)).
 
 <br />
 
@@ -166,7 +167,7 @@ leaving the chat.
 
 ## Verification
 
-`npm run check` runs typecheck, 356 unit tests, and the production build. Because none of
+`npm run check` runs typecheck, 372 unit tests, and the production build. Because none of
 that exercises the real Workers runtime, `scripts/verify/` adds four harnesses that run
 against a real browser and a real workerd:
 
@@ -183,7 +184,8 @@ npm run verify:prod    # a11y + e2e against production (calls the real model, co
 ```
 
 The two model-calling harnesses check `GET /api/agent` first. If AI access is closed they
-confirm the API refuses the request and skip their scenarios, so nothing is billed.
+confirm the API refuses the request and skip their scenarios, so nothing is billed. Set
+`AGENT_TEST_API_KEY` to run them on your own OpenAI key instead.
 
 <br />
 
@@ -210,10 +212,12 @@ OPENAI_API_KEY=sk-proj-...
 AGENT_ACCESS=open
 ```
 
-`AGENT_ACCESS` is the switch for who may call the model, because every call bills the
-key owner. It is `closed` unless set, so a fresh deploy never spends money by accident.
-`invite` lets through only requests that carry `AGENT_INVITE_CODE` (12+ printable ASCII characters),
-which users type into the app. Resume editing and export work in every mode.
+`AGENT_ACCESS` is the switch for who may use the server's key, because every call bills
+the key owner. It is `closed` unless set, so a fresh deploy never spends money by
+accident. `invite` lets through only requests that carry `AGENT_INVITE_CODE` (12+
+printable ASCII characters), which users type into the app. Visitors can always bring
+their own OpenAI key instead, unless `AGENT_BYOK=off`. Resume editing and export work in
+every mode.
 
 ### Run
 
@@ -242,6 +246,7 @@ src/
 │   │   ├── sanitize.ts           # Fencing for untrusted text, linear-time marker folding
 │   │   ├── fabrication.ts        # Rejects invented numbers in bullet rewrites
 │   │   ├── llm-config.ts         # Provider (OpenAI or Meta), base URL, models, reasoning effort
+│   │   ├── provider-errors.ts    # Visitor-key errors: rejected key, no quota, no model access
 │   │   ├── runner.ts             # Agents SDK Runner bound to that provider
 │   │   ├── model-config.ts       # Active model names
 │   │   ├── openai-client.ts      # Timeouts, retries, schema-repair JSON calls
@@ -253,7 +258,8 @@ src/
 │   │   ├── export.ts             # PDF / DOCX / MD / JSON downloads
 │   │   └── render/               # markdown.ts, print-html.ts, docx.ts
 │   ├── rate-limit.ts             # Cloudflare rate limiting binding, in-memory fallback
-│   ├── access.ts                 # AGENT_ACCESS switch: closed (default), invite, open
+│   ├── access.ts                 # who runs on which key: visitor key (BYOK), or AGENT_ACCESS
+│   ├── redact.ts                 # masks key-shaped strings in logs
 │   ├── i18n.ts                   # ko/en dictionary (parity-tested)
 │   ├── locale-path.ts            # URL to language: English by default, Korean under /ko
 │   └── types.ts                  # Shared API and domain types
@@ -288,6 +294,7 @@ Runtime settings live in the worker's encrypted variables
 |:-----|:------|
 | `AGENT_ACCESS` | `closed` (default), `invite`, or `open` |
 | `AGENT_INVITE_CODE` | invite code, 12+ printable ASCII characters without spaces, used only with `invite` |
+| `AGENT_BYOK` | `off` refuses visitors' own keys; on otherwise |
 | `LLM_PROVIDER` | `openai` (default) or `meta` |
 | `OPENAI_API_KEY` / `META_API_KEY` | key for the chosen provider |
 

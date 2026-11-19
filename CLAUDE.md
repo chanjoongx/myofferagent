@@ -75,6 +75,31 @@ curl -sS -D - -o /dev/null https://myofferagent.com/ | grep -i strict-transport
   TECHNICAL.md §8 Landing page(키프레임 안 `var()` 금지 · 블러 금지 · 화면 밖 애니메이션 멈춤 ·
   `/agent` 링크는 `AppLink`).
 
+### 작업 트리 (2026-11-19 · 가지 `prep/pre-ads` · 미커밋 · 미배포)
+
+광고 · 결제를 붙이기 전 준비. `main` HEAD(`git log -1` 로 확인)에서 `prep/pre-ads` 가지를 만들었고 변경은
+작업 트리에만 있다. 커밋할지는 CJ 가 검토 뒤 정한다. 모델을 부르는 검증(checkmarks · e2e · `check:models` ·
+`verify:prod`)은 돌리지 않았다.
+- **AI 표시**(법률 검토 전의 합리적 구현): 채팅 입력창 아래 사전 고지 한 줄(`chat.aiNotice`), 답 말풍선과
+  공고 · 매칭 카드에 "AI 생성", ATS 카드에 "AI 활용"(규칙 65 + 모델 35), 에이전트가 쓴 이력서 칸에 "AI".
+  모두 `data-ai-generated` 와 IPTC `digitalSourceType` 속성을 단다(`lib/ai-label.ts`). 에이전트가 쓴 칸은
+  칸 단위로 가려 localStorage `moa.resume.ai.v1` 에 둔다(`lib/resume/provenance.ts`). JSON · MD · DOCX
+  내보내기에 메타데이터가 들어가고 PDF 는 브라우저 인쇄라 못 넣는다. 클립보드 복사에는 표시가 없다. 규칙과
+  한계는 TECHNICAL.md §7 Provenance · §8 AI disclosure · §14.
+- **무료 기능**: 이력서 패널 맨 위 규칙 점검(`scoreRules` 65점, 모델 · 키 없이), 답마다 토큰 · 웹 검색 수
+  (`done.usage`), 오류로 끝난 실행의 ATS 카드 보존(SSE `structured` 이벤트).
+- **계측**: 실행마다 Workers Logs 에 `[usage] session=… outcome=… key=operator|user requests=… input=…
+  cached=… output=… web_search=…` 한 줄(`lib/agents/usage.ts`). 수치와 설정만 남기고 본문 · 이력서 · 키 ·
+  초대 코드는 넣지 않는다.
+- 검증: 유닛 415(새 38) · `npm run check` 빌드 통과 · browser 16/16 · a11y 21/21(workerd `127.0.0.1:8787`).
+  POST 를 가로채 모의 SSE 를 돌려주는 화면 점검 79/79 로 고지 · 규칙 점검 · AI 표시 · 사용량 · 오류 뒤 카드 ·
+  JSON/MD 내보내기를 확인했다(스크립트는 세션 임시 폴더에만 있음).
+- **남은 것**: 공고 링크 제한(§14, `url_citation` 이 `report_jobs` 보다 먼저 오는지 실제 호출로 봐야 해서
+  손대지 않음) · PDF 메타데이터(pdf-lib 같은 PDF 생성기가 필요) · 이력서 서식의 줄표(`render/` 와 `docx.ts`
+  가 직함 뒤 회사 앞에 U+2014 를 넣음, 출력물 모양이라 CJ 결정) · 법률 검토 · 모델 선택(과금 시험 필요).
+- **배포 때 주의**: 새 SSE 이벤트 `structured` 는 옛 클라이언트가 무시하므로 순서 문제 없음. 로그 줄이
+  하나 늘어 Workers Logs 양이 실행당 한 줄 는다.
+
 ### 이어하기 (2026-11-16)
 
 - **목표**: 방문자 키(BYOK)로 연 상태에서 기능을 고도화한다. 녹화 데모와 대화당 비용 측정은 그 뒤.
@@ -96,11 +121,13 @@ curl -sS -D - -o /dev/null https://myofferagent.com/ | grep -i strict-transport
 - **진행 중**: 없음(미커밋 변경 · 배경 작업 · 띄워 둔 서버 없음).
 - **다음 할 일** (순서는 CJ 가 정함, 후보와 이유는 메모리 `agent-access-closed-2026-11` 의 설계 문서):
   1. ATS 규칙 점수 65점을 이력서 패널에 바로 표시(`lib/resume/ats.ts` 의 `scoreRules`, 모델 호출 없음).
+     2026-11-19 `prep/pre-ads` 작업 트리에서 함.
   2. 응답별 사용량 표시: `RunContext.usage` 와 도구 직접 호출의 usage 를 `done` 이벤트에 실어 보여 줌.
+     2026-11-19 `prep/pre-ads` 작업 트리에서 함.
   3. 모델 선택(OpenAI 안에서 `gpt-5.5` 기본 · `gpt-5.4-mini`). 작은 모델의 도구 호출 · 구조화 출력은
      실제 호출로 확인해야 해서(`npm run check:models`, 과금) 승인 뒤에 한다. 지금 방문자는 모델을 못 고른다.
-  4. 오류 경로에서 ATS 카드 보존(TECHNICAL.md §14, 새 SSE 이벤트 필요).
-     같은 §14 의 공고 링크 제한(`report_jobs` 는 이번 실행의 `url_citation` 주소만)도 함께 볼 것.
+  4. 오류 경로에서 ATS 카드 보존(TECHNICAL.md §14, 새 SSE 이벤트 필요). 2026-11-19 작업 트리에서 함.
+     같은 §14 의 공고 링크 제한(`report_jobs` 는 이번 실행의 `url_citation` 주소만)은 남음.
   5. 고도화가 끝나면 녹화 데모 · 비용 측정 · README 채팅 스크린샷 3장(예전 화면) 교체. 모두 모델 호출이라 승인.
 - **결정 대기(CJ)**: 고도화 순서, 모델 선택을 넣을지, 운영자 키를 초대 · 상한으로 다시 열지.
 - **함정**: headless 성능 측정은 소프트웨어 합성이라 절대값이 실제 기기보다 나쁘다(전후 비교만 믿는다).
@@ -160,7 +187,7 @@ git push origin main
 ### 푸시 전 필수 게이트 (순서대로)
 
 ```bash
-npm run check          # typecheck + vitest 377 + next build (webpack). workerd는 검증 못 함
+npm run check          # typecheck + vitest 415 + next build (webpack). workerd는 검증 못 함
 npm run cf:preview     # 실제 workerd, http://localhost:8787 (다른 터미널에서 유지)
 npm run verify:local   # 하네스 4종: browser 16 / a11y 21 / checkmarks 7 / e2e 33 (.env.local 에 AGENT_ACCESS=open 필요)
 # 의존성을 바꿨다면:

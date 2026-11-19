@@ -13,6 +13,7 @@
  */
 
 import { useRef, useEffect, useCallback, type ChangeEvent, type KeyboardEvent } from 'react';
+import { aiAttrs } from '@/lib/ai-label';
 
 interface EditableTextProps {
   value: string;
@@ -22,6 +23,8 @@ interface EditableTextProps {
   /** 표시용 추가 클래스 (크기·굵기 등) */
   className?: string;
   ariaLabel: string;
+  /** 에이전트가 쓴 칸(`lib/resume/provenance.ts`). 기계 판독 속성만 붙이고, 보이는 표시는 항목 단위로 패널이 둡니다 */
+  ai?: boolean;
 }
 
 const BASE =
@@ -41,7 +44,9 @@ export default function EditableText({
   multiline = false,
   className = '',
   ariaLabel,
+  ai = false,
 }: EditableTextProps) {
+  const marks = ai ? aiAttrs('composite') : {};
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   /** textarea 높이를 내용에 맞춰 조정. 숨은 상태(폰의 닫힌 서랍)에서는 scrollHeight 가 0 이라 재지 않습니다 */
@@ -103,6 +108,7 @@ export default function EditableText({
         onKeyDown={handleKeyDown}
         placeholder={placeholder}
         aria-label={ariaLabel}
+        {...marks}
         className={`${BASE} resize-none overflow-hidden ${className}`}
       />
     );
@@ -116,6 +122,7 @@ export default function EditableText({
       onKeyDown={handleKeyDown}
       placeholder={placeholder}
       aria-label={ariaLabel}
+      {...marks}
       className={`${BASE} ${className}`}
     />
   );

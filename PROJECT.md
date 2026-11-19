@@ -26,7 +26,7 @@
 | PDF 파싱 | pdfjs-dist (**로컬 번들** 동적 import) | 5.5.x |
 | DOCX 생성 | docx (클라이언트, 동적 import) | 9.7.x |
 | 아이콘 | lucide-react | - |
-| 테스트 | vitest (순수 로직 + 도구 실행 경로 377개) + 검증 하네스 4종 (`scripts/verify/`) | 3.2.x |
+| 테스트 | vitest (순수 로직 + 도구 실행 경로 415개) + 검증 하네스 4종 (`scripts/verify/`) | 3.2.x |
 | 서버 보호 | server-only (`lib/agents/tools/*`, openai-client, runner, rate-limit, access) | - |
 | 배포 | Cloudflare Workers (@opennextjs/cloudflare + wrangler, push 시 Workers Builds 자동 배포) | - |
 
@@ -120,6 +120,8 @@
 │   │   ├── rate-limit.ts           ← ⚠️ server-only: Cloudflare 레이트리미터 바인딩 + 폴백
 │   │   ├── access.ts               ← ⚠️ server-only: AI 사용 판정 (방문자 키 BYOK · AGENT_ACCESS closed 기본 · invite · open)
 │   │   ├── redact.ts               ← 로그 · 오류 문구에서 키 모양(sk- · Bearer) 가리기
+│   │   ├── ai-label.ts             ← AI 표시: data-ai-generated · IPTC digitalSourceType (생성 · 혼합 두 종류)
+│   │   ├── usage-format.ts         ← 응답별 사용량 한 줄 (말풍선 아래, 화면 전용)
 │   │   ├── read-body.ts            ← JSON 형식 확인 · 바이트를 세며 본문 읽기(상한에서 끊음)
 │   │   ├── i18n.ts                 ← 다국어 번역 키 (ko/en)
 │   │   ├── i18n-context.tsx        ← 다국어 Context (언어는 주소에서: usePathname → localeFromPath, 링크는 href())
@@ -132,7 +134,10 @@
 │   │   │   ├── schema.ts           ← Zod ResumeDocument 정본 + merge/upsert/completeness
 │   │   │   ├── ats.ts              ← 규칙 기반 채점 65점 (LLM은 키워드·문법 35점만)
 │   │   │   ├── store.ts            ← useSyncExternalStore 외부 저장소 + localStorage
-│   │   │   ├── use-resume.ts       ← 이력서 훅 (store의 얇은 래퍼)
+│   │   │   ├── use-resume.ts       ← 이력서 훅 (store의 얇은 래퍼 + 에이전트가 쓴 칸)
+│   │   │   ├── provenance.ts       ← 에이전트가 쓴 칸 찾기 (base · 서버 · 병합 비교, 순수 함수)
+│   │   │   ├── provenance-store.ts ← 그 칸 경로의 localStorage 저장소 (moa.resume.ai.v1)
+│   │   │   ├── ai-metadata.ts      ← 내보내기 AI 메타데이터 (JSON · MD · DOCX, PDF 는 못 넣음)
 │   │   │   ├── export.ts           ← PDF(iframe 인쇄)/DOCX/MD/JSON 내보내기: 클라이언트 전용
 │   │   │   └── render/
 │   │   │       ├── shared.ts       ← 섹션 순서·날짜·연락처 공용 규칙
@@ -143,7 +148,8 @@
 │   │       ├── constants.ts        ← ⚠️ AGENT_NAMES 상수 (client-safe)
 │   │       ├── intent.ts           ← 의도 감지 순수 함수 (테스트 가능; 에이전트 그래프 미참조)
 │   │       ├── routing.ts          ← 의도 → 시작 에이전트 결정
-│   │       ├── context.ts          ← AppContext (이력서 정본 + locale + emitted)
+│   │       ├── context.ts          ← AppContext (이력서 정본 + locale + emitted + toolUsage)
+│   │       ├── usage.ts            ← 실행 한 번의 사용량 합계 · 서버 로그 한 줄 ([usage])
 │   │       ├── definitions.ts      ← 6개 에이전트 (bottom-up, 동적 instructions)
 │   │       ├── openai-client.ts    ← ⚠️ server-only: 도구의 원시 호출. 재시도·타임아웃·파라미터 자가복구
 │   │       ├── llm-config.ts       ← 모델 공급자 설정 (openai 기본 · meta). 요청마다 env 읽음, 방문자 키면 openai
@@ -162,16 +168,17 @@
 │       ├── chat/
 │       │   ├── ChatInterface.tsx    ← 메인 채팅 UI (SSE 소비, 이력서 패널 통합, AI 닫히면 입력 잠금)
 │       │   ├── AccessNotice.tsx     ← AI 비공개 · 초대 안내와 초대 코드 입력
-│       │   ├── MessageBubble.tsx    ← react-markdown 렌더링 + 스트리밍 커서
+│       │   ├── MessageBubble.tsx    ← react-markdown 렌더링 + 스트리밍 커서 + AI 생성 표시 · 사용량
 │       │   └── AgentStatusPanel.tsx ← 사이드바 에이전트 상태 표시
 │       ├── resume/
-│       │   ├── ResumePanel.tsx      ← ★ 실시간 이력서 편집 패널 + 내보내기
+│       │   ├── ResumePanel.tsx      ← ★ 실시간 이력서 편집 패널 + 규칙 점검(65점) + 내보내기
 │       │   ├── EditableText.tsx     ← 인라인 편집 입력 (항상 input, 모드 전환 없음)
 │       │   └── ATSScoreCard.tsx     ← ATS 분석 결과 시각화
 │       ├── jobs/
 │       │   └── JobCard.tsx          ← 채용공고 카드 (report_jobs 도구가 데이터 공급)
 │       └── ui/
 │           ├── Toast.tsx            ← 토스트 알림
+│           ├── AiBadge.tsx          ← "AI 생성" · "AI 활용" · "AI" 표시
 │           └── BrandMark.tsx        ← 브랜드 마크 (인라인 SVG, 파비콘과 같은 그림)
 ├── public/media/                   ← 랜딩 영상 · 그림 (출처와 인코딩은 scripts/media/README.md)
 ├── .env.local                      ← OPENAI_API_KEY (+ 로컬 검증용 AGENT_ACCESS=open)
@@ -586,7 +593,7 @@ OpenNext는 빌드 시점에 `.env*`를 읽어 `.open-next/cloudflare/next-env.m
 ## 검증 방법
 
 ```bash
-npm run check          # typecheck + vitest 377개 + next build (webpack)
+npm run check          # typecheck + vitest 415개 + next build (webpack)
 npm run verify:local   # cf:preview 대상 4종 하네스 (browser 16 / a11y 21 / checkmarks 7 / e2e 33)
 npm run verify:prod    # 프로덕션 a11y + e2e (실과금, 배포 후 1회)
 npm run check:models   # 설정된 모델이 실제로 호출되는지 확인 (실과금)

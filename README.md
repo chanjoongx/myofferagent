@@ -82,7 +82,8 @@ leaving the chat.
 
 > Upload a PDF resume and get a 100-point ATS compatibility score. 65 points are computed
 > deterministically in code (format, structure, achievements, readability), 35 by the model
-> (keywords, grammar), so the same resume gets the same score twice.
+> (keywords, grammar), so the same resume gets the same score twice. The 65 rule points
+> also show live in the resume panel as you edit, with no model call and no API key.
 
 <br />
 
@@ -130,6 +131,11 @@ leaving the chat.
 - One canonical resume document (zod schema) shared by the agents, the ATS scorer, the live editor panel, and every exporter; limits clamp instead of reject, so partial data survives
 - Server edits merge 3-way with whatever you typed in the editor while the answer was streaming
 - Export as PDF (browser print engine, single-column ATS-safe layout), DOCX, Markdown, or JSON
+- Fields the agent wrote carry an "AI" mark in the editor, and DOCX, Markdown and JSON exports record it as metadata (IPTC digital source type)
+
+**Transparency**
+- A line under the chat input says you are talking to AI agents before you send anything; replies, job and match cards say "AI-generated" and the ATS card says "AI-assisted", with `data-ai-generated` and IPTC `digitalSourceType` attributes for machines
+- Each reply shows the tokens it used (input, cached, output) and its web search count; the server logs the same numbers as one line per run, without message or resume content
 
 **Security**
 - Edge rate limiting with Cloudflare's native rate limiting binding (20 requests/min per IP, shared across isolates and counted per Cloudflare location)
@@ -167,7 +173,7 @@ leaving the chat.
 
 ## Verification
 
-`npm run check` runs typecheck, 377 unit tests, and the production build. Because none of
+`npm run check` runs typecheck, 415 unit tests, and the production build. Because none of
 that exercises the real Workers runtime, `scripts/verify/` adds four harnesses that run
 against a real browser and a real workerd:
 
@@ -250,16 +256,20 @@ src/
 │   │   ├── runner.ts             # Agents SDK Runner bound to that provider
 │   │   ├── model-config.ts       # Active model names
 │   │   ├── openai-client.ts      # Timeouts, retries, schema-repair JSON calls
+│   │   ├── usage.ts              # Tokens and web searches per run (shown per reply, one log line)
 │   │   └── tools/                # Resume patch tools, ATS analysis, job/match reporting
 │   ├── resume/
 │   │   ├── schema.ts             # Canonical resume document (zod, clamp not reject)
 │   │   ├── store.ts              # localStorage persistence + cross-tab sync
 │   │   ├── ats.ts                # The deterministic 65 points of the ATS score
+│   │   ├── provenance.ts         # Which fields the agent wrote
+│   │   ├── ai-metadata.ts        # AI metadata for JSON / Markdown / DOCX exports
 │   │   ├── export.ts             # PDF / DOCX / MD / JSON downloads
 │   │   └── render/               # markdown.ts, print-html.ts, docx.ts
 │   ├── rate-limit.ts             # Cloudflare rate limiting binding, in-memory fallback
 │   ├── access.ts                 # who runs on which key: visitor key (BYOK), or AGENT_ACCESS
 │   ├── redact.ts                 # masks key-shaped strings in logs
+│   ├── ai-label.ts               # AI labels: data attributes and IPTC source types
 │   ├── read-body.ts              # JSON-only check, body read with a byte cap
 │   ├── i18n.ts                   # ko/en dictionary (parity-tested)
 │   ├── locale-path.ts            # URL to language: English by default, Korean under /ko
@@ -269,7 +279,7 @@ src/
 │   ├── chat/                     # ChatInterface, MessageBubble, AgentStatusPanel, AccessNotice
 │   ├── resume/                   # ResumePanel, EditableText, ATSScoreCard
 │   ├── jobs/                     # JobCard
-│   └── ui/                       # Toast, BrandMark (the logo, same drawing as the favicon)
+│   └── ui/                       # Toast, BrandMark (the logo, same drawing as the favicon), AiBadge
 scripts/
 ├── verify/                       # Real-browser and workerd verification harnesses
 └── media/README.md               # Where the landing images and videos came from

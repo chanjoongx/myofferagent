@@ -241,11 +241,20 @@ Response: `text/event-stream`. Every frame is `data: <JSON>\n\n` with one of:
 | `tool_start` / `tool_end` | `{ tool }` | tool execution progress |
 | `delta` | `{ text }` | streamed answer text |
 | `resume` | `{ doc }` | resume changes, sent separately **before** `error` so edits survive failures |
+| `structured` | `{ data: StructuredData[] }` | cards made by tools (ATS, jobs, match), sent only **before** `error`, so a paid `analyze_ats` result survives a failed final turn |
 | `done` | `{ payload: AgentResponse }` | terminal success |
 | `error` | `{ message }` | terminal failure (also used for pre-stream 4xx/5xx bodies) |
 
 `AgentResponse.structuredData` is an array because one run can emit several artifacts
 (job results and a match analysis in the same run after a handoff).
+
+`AgentResponse.usage` (`RunUsage`) is what the run consumed: model requests, input tokens
+(and how many came from the provider's cache), output tokens (and how many were
+reasoning), and hosted web search calls. It adds the Agents SDK's own count
+(`streamed.state.usage`, Responses API) to the tools' direct Chat Completions calls,
+which the SDK never sees (`analyze_ats`, `import_resume_text`, `improve_bullets` pass
+`ctx.toolUsage` to `callJson`). Schema-repair retries and replies that ended without a
+body are counted, because they are billed. See `src/lib/agents/usage.ts`.
 
 `apiKey` and `inviteCode` travel in the body, not in headers, because Workers Logs
 records request header values. See the access gate below.
@@ -441,6 +450,29 @@ agents, the ATS scorer, the editor panel, and every exporter.
   parens/spaces cannot break the link syntax), `print-html.ts` (every value HTML-escaped,
   `javascript:` hrefs dropped, single-column ATS-safe layout, browser-print to PDF),
   `docx.ts` (tab-stop date alignment, explicit US Letter sizing).
+- **Provenance** (`provenance.ts`, `provenance-store.ts`): which fields the agent wrote.
+  When a reply carries a resume, `applyServerDoc` compares the document at send time
+  with the server's document and records every field the server changed whose value
+  survived the 3-way merge (a field the user edited during the turn keeps the user's
+  value and is not recorded). Paths look like `basics.summary`, `targetRole`,
+  `skills.tools` or `experience.<id>.bullets`, and live in localStorage
+  (`moa.resume.ai.v1`), outside the document, because the document round-trips through
+  the server schema, which drops unknown keys. Rules: the unit is a field, so one
+  rewritten bullet marks that entry's whole bullet list; a later edit by the user does
+  not clear the mark (over-marking was chosen over under-marking); clearing the field or
+  deleting the entry does; fields structured from an uploaded PDF by
+  `import_resume_text` count as agent-written; resumes from before this feature, or
+  from another device, have no marks.
+- **Export metadata** (`ai-metadata.ts`): when any field is marked, JSON gets top-level
+  `generator`, `aiGenerated: true`, `digitalSourceType`
+  (`compositeWithTrainedAlgorithmicMedia`) and `aiFields`; Markdown gets one trailing
+  HTML comment; DOCX gets a description and custom properties (`Generator`,
+  `AIGenerated`, `DigitalSourceType`). Without marks, JSON says `aiGenerated: false` and
+  the other formats carry nothing extra. Reloading a JSON export
+  (`coerceResume(JSON.parse(...))`) ignores the extra keys, so old and new exports read
+  the same. The PDF comes from the browser's print dialog and carries no AI metadata:
+  Chromium writes only `<title>` into the PDF (checked 2026-11-19 with `page.pdf()`;
+  `description`, `keywords`, `author`, `generator` and `subject` meta tags were dropped).
 - **Store** (`store.ts`): module-level external store consumed via
   `useSyncExternalStore` (separate server/client snapshots, no hydration mismatch),
   debounced 400ms localStorage writes, **cross-tab sync** via the `storage` event
@@ -474,6 +506,16 @@ agents, the ATS scorer, the editor panel, and every exporter.
   shows as a masked line above the input (`sk-proj…abcd`) with a remove button. The
   invite code is kept in localStorage (`moa-invite-code`) and cleared when the server
   rejects it; a rejected key is cleared the same way.
+- One line under the input tells the visitor they are chatting with AI agents
+  (`chat.aiNotice`, linked to the textarea by `aria-describedby`). It shows from the
+  first visit, whether or not AI is unlocked.
+- A finished reply shows its usage under the bubble (`Tokens 11k in (4k cached) · 900 out
+  · 2 web searches`; exact numbers in the `title`). When a run fails after a tool
+  produced a card, the `structured` event keeps the card above the error message.
+- The resume panel opens with a rule check: `scoreRules` from `lib/resume/ats.ts`, the
+  same function `analyze_ats` uses for its 65 rule points, run in the browser on every
+  edit. It needs no model and no key, so it works while the operator key is closed.
+  The per-section issue texts exist only in Korean, so the panel shows scores only.
 
 ### Landing page (`src/app/page.tsx`, `src/components/landing/`)
 
@@ -542,6 +584,23 @@ when `isSafeUrl()` passes (with `rel="noopener noreferrer"`), and images are **n
 rendered, only their alt text. A markdown image would let a prompt-injected reply
 exfiltrate resume PII with zero clicks (React 19 even preloads image URLs before
 paint); the CSP `img-src` is the second layer of the same defense.
+
+### AI disclosure (`lib/ai-label.ts`)
+
+A reasonable implementation of EU AI Act Article 50(1) and (2) and Korea's AI Basic Act
+Article 31(1) and (2); it has not had legal review.
+
+| Where | Shown to people | Machine-readable |
+|:------|:----------------|:-----------------|
+| Before the first message | `chat.aiNotice` under the input | |
+| Agent replies (cover letters are replies too) | "AI-generated" in the bubble footer | `data-ai-generated="true"` and IPTC `trainedAlgorithmicMedia` on the bubble |
+| Job and match cards | "AI-generated" badge | same, on the card wrapper |
+| ATS card (65 rule points + 35 model points) | "AI-assisted" badge | `compositeWithTrainedAlgorithmicMedia` on the card wrapper |
+| Resume fields the agent wrote | "AI" chip on the entry, basics block, target role or skills heading | `compositeWithTrainedAlgorithmicMedia` on each marked input |
+| Exports | | JSON, Markdown, DOCX metadata (section 7); none in PDF |
+
+The welcome message and system notices are fixed text and carry no mark. Copying a reply
+to the clipboard copies the text only, with no label.
 
 ### Accessibility
 
@@ -723,6 +782,12 @@ errors fall through to the fallback.
 - Aggregate 48k message-char budget + per-message/count caps + 60k resume cap
 - `maxTurns: 20`, a 5-minute run deadline, and per-IP rate limiting bound the worst case
 - Sub-calls carry the request abort signal, so a user stop actually stops billing
+- Every run writes one usage line to Workers Logs, on success, stop and error alike:
+  `[usage] session=… outcome=done|aborted|search_limit|timeout|error provider=… model=…
+  key=operator|user requests=… agent_requests=… tool_requests=… input=… cached=…
+  output=… reasoning=… web_search=… ms=…`. Summing the `key=operator` lines gives the
+  operator's cost per session once prices are applied. The line holds counts and
+  configuration only, never message text, resume content, keys or invite codes.
 
 ### Log hygiene
 
@@ -743,6 +808,7 @@ No database. State lives here:
 | Conversation | provider response chain via `previousResponseId` | server-side at the provider (OpenAI keeps about 30 days); cleared client-side on stop/error/locale switch |
 | Invite code | browser localStorage (`moa-invite-code`) | only in invite mode; cleared when the server rejects it |
 | Visitor API key | browser sessionStorage (`moa-openai-key`) | only with BYOK; gone when the tab closes; the server uses it for one request and keeps nothing |
+| Agent-written field paths | browser localStorage (`moa.resume.ai.v1`) | provenance for AI marks and export metadata (section 7); cleared with the resume |
 | Preferences | localStorage (`theme`); language is the URL (`/ko`) | read pre-paint by the inline script |
 
 The server reconstructs everything per request from the body. This is what lets the
@@ -752,12 +818,12 @@ worker scale to zero and deploy with no migrations.
 
 ## 12. Verification
 
-Baseline (unit, browser and a11y counts as of 2026-11-16; the two model-calling
+Baseline (unit, browser and a11y counts as of 2026-11-19; the two model-calling
 harnesses as of 2026-07-21):
 
 | Layer | Command | Count |
 |:------|:--------|:------|
-| Types + unit + build | `npm run check` | 377 vitest tests |
+| Types + unit + build | `npm run check` | 415 vitest tests |
 | Real browser vs workerd | `node scripts/verify/browser.mjs <url> scripts/verify` | 16 checks (pdfjs origin, CSP, PDF round-trip, panel edit persistence, multi-tab sync, IME guard) |
 | Accessibility | `node scripts/verify/verify-a11y.mjs <url>` | 21 checks |
 | Sidebar completion truthfulness | `node scripts/verify/verify-checkmarks.mjs <url>` | 7 checks, calls the real model |
@@ -846,6 +912,13 @@ half-detected.
   board integration.
 - The site is intentionally `noindex` (robots disallow all but LinkedInBot) while it
   remains a portfolio deployment; `sitemap.ts` exists for when indexing opens.
+- **PDF exports carry no AI metadata.** The browser's print engine keeps only
+  `<title>`. Writing XMP or an Info dictionary would need a PDF library (for example
+  pdf-lib) and a generated PDF instead of the print dialog.
+- **AI marks on the resume are per field and local.** See Provenance in section 7 for
+  the rules; marks do not follow a resume to another browser, and a JSON export cannot be
+  imported back in the app (there is no import button), so `aiFields` in the file is for
+  the reader only.
 
 ### Deferred from the 2026-07-21 audit (verified real, not yet fixed)
 
@@ -853,10 +926,6 @@ half-detected.
   manifest are served by the assets binding before the worker, so they miss the CSP /
   nosniff / HSTS set. Low risk (all repo-authored); close with a `public/_headers`
   file or a Cloudflare Transform Rule.
-- **The stream error path drops `ctx.emitted` structured data.** If a paid tool
-  (e.g. `analyze_ats`) completes and then the final turn errors, the ATS card is lost
-  with the error; only resume edits are salvaged. Fixing it cleanly needs a new SSE
-  event type, so it was deferred.
 - **Incremental cache is `"dummy"`** (`open-next.config.ts`), so `/` and `/agent`
   re-render per request instead of serving cached HTML. Benign at current traffic;
   `staticAssetsIncrementalCache` is the zero-infra fix.

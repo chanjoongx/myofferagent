@@ -50,6 +50,25 @@ export interface AgentResponse {
   resumeDoc?: ResumeDocument;
   lastResponseId?: string;    // 이 턴의 response ID → 프론트가 다음 요청에 돌려보냄
   error?: string;             // 서버 에러 시 에러 메시지
+  /** 이번 실행에서 쓴 토큰과 웹 검색 수. 말풍선 아래에 보이고, 같은 값이 서버 로그 한 줄로 남습니다 */
+  usage?: RunUsage;
+}
+
+/**
+ * 한 번의 실행(요청)에서 쓴 양. 에이전트 본체의 Responses 호출과 도구의 직접 호출
+ * (analyze_ats · import_resume_text · improve_bullets)을 더한 값입니다(`lib/agents/usage.ts`).
+ */
+export interface RunUsage {
+  /** 모델 요청 수 (에이전트 턴 + 도구 직접 호출) */
+  requests: number;
+  inputTokens: number;
+  /** inputTokens 가운데 공급자 캐시에서 읽은 것 */
+  cachedInputTokens: number;
+  outputTokens: number;
+  /** outputTokens 가운데 추론 토큰 */
+  reasoningTokens: number;
+  /** 호스티드 웹 검색 호출 수. 토큰과 따로 호출 단위로 과금됩니다 */
+  webSearches: number;
 }
 
 // ---------- SSE 스트림 이벤트 ----------
@@ -75,6 +94,11 @@ export type AgentStreamEvent =
    * **오류로 끝나는 경우에도** 편집분이 유실되지 않도록 별도로 먼저 보냅니다.
    */
   | { type: 'resume'; doc: ResumeDocument }
+  /**
+   * 도구가 만든 카드(ATS · 공고 · 매칭). 정상 종료 때는 'done' 에 실려 오고, 오류로 끝날 때만
+   * error 직전에 따로 보냅니다. 유료 도구(analyze_ats)가 끝난 뒤 마지막 턴이 실패해도 카드를 살립니다.
+   */
+  | { type: 'structured'; data: StructuredData[] }
   /** 실행 완료 — 최종 페이로드 */
   | { type: 'done'; payload: AgentResponse }
   /** 복구 불가능한 오류 */

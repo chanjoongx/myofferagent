@@ -31,8 +31,10 @@ import {
   type AgentAccessState,
 } from "@/lib/agent-client";
 import AccessNotice from "./AccessNotice";
+import AiBadge from "@/components/ui/AiBadge";
 import { AGENT_NAMES } from "@/lib/agents/constants";
-import { MAX_HISTORY_MESSAGES, type StructuredData, type MatchAnalysis } from "@/lib/types";
+import { aiAttrs } from "@/lib/ai-label";
+import { MAX_HISTORY_MESSAGES, type StructuredData, type MatchAnalysis, type RunUsage } from "@/lib/types";
 import type { ResumeDocument } from "@/lib/resume/schema";
 
 /* ── 타입 ──────────────────────────────────── */
@@ -57,6 +59,10 @@ interface ChatMessage {
   isError?: boolean;
   /** 스트리밍 중 — 커서 표시용 */
   streaming?: boolean;
+  /** 모델이 만든 답. 환영 인사 · 시스템 안내 같은 고정 문구는 false */
+  aiGenerated?: boolean;
+  /** 이 답에 쓴 토큰 · 웹 검색 수 */
+  usage?: RunUsage;
 }
 
 let messageSeq = 0;
@@ -80,10 +86,11 @@ function MatchResultCard({ data }: { data: MatchAnalysis }) {
           <span className="text-3xl font-bold">{data.matchScore}</span>
           <span className="text-xs text-text-secondary">/100</span>
         </div>
-        <div>
+        <div className="min-w-0 flex-1">
           <h3 className="text-base font-semibold">{t("match.title")}</h3>
           <p className="text-xs text-text-secondary">{t("match.subtitle")}</p>
         </div>
+        <AiBadge kind="generated" className="self-start" />
       </div>
 
       <div className="grid grid-cols-2 gap-3">
@@ -179,10 +186,13 @@ function StructuredDataBlock({ data }: { data: StructuredData }) {
       return <ATSScoreCard analysis={data.data} />;
     case "job_results":
       return (
-        <div className="grid gap-3 sm:grid-cols-2">
-          {data.data.map((job, idx) => (
-            <JobCard key={`${job.company}-${idx}`} job={job} />
-          ))}
+        <div className="space-y-2">
+          <AiBadge kind="generated" />
+          <div className="grid gap-3 sm:grid-cols-2">
+            {data.data.map((job, idx) => (
+              <JobCard key={`${job.company}-${idx}`} job={job} />
+            ))}
+          </div>
         </div>
       );
     case "match_analysis":
@@ -563,7 +573,7 @@ export default function ChatInterface() {
       setMessages((prev) => [
         ...(historyOverride ?? prev),
         userMsg,
-        { id: assistantId, role: "assistant", content: "", agentName: currentAgent, streaming: true },
+        { id: assistantId, role: "assistant", content: "", agentName: currentAgent, streaming: true, aiGenerated: true },
       ]);
       setIsLoading(true);
       setStatusKey("status.thinking");
@@ -606,6 +616,12 @@ export default function ChatInterface() {
               resume.applyServerDoc(sentDoc, doc);
             },
 
+            onStructured: (data) => {
+              // 오류로 끝나는 실행에서만 옵니다. 이미 과금된 ATS 카드 등을 오류 안내 위에 남깁니다.
+              const kept = data.filter(Boolean);
+              if (kept.length) updateMessage(assistantId, (m) => ({ ...m, structuredData: kept }));
+            },
+
             onDelta: (chunk) => {
               deltaBufferRef.current += chunk;
               cancelAnimationFrame(flushRafRef.current);
@@ -640,6 +656,7 @@ export default function ChatInterface() {
                 content: m.content || payload.output,
                 agentName: payload.activeAgent,
                 structuredData: payload.structuredData?.length ? payload.structuredData : undefined,
+                usage: payload.usage,
                 timestamp: Date.now(),
                 streaming: false,
               }));
@@ -683,8 +700,10 @@ export default function ChatInterface() {
                * 체인을 비워 다음 턴이 화면의 전체 이력을 보내게 합니다. */
               setLastResponseId(null);
               setMessages((prev) => [
-                // 내용이 하나도 없는 빈 말풍선은 제거하고, 부분 응답은 남깁니다.
-                ...prev.filter((m) => !(m.id === assistantId && !m.content)),
+                // 내용도 카드도 없는 빈 말풍선은 제거하고, 부분 응답과 살린 카드는 남깁니다.
+                ...prev
+                  .filter((m) => !(m.id === assistantId && !m.content && !m.structuredData?.length))
+                  .map((m) => (m.id === assistantId ? { ...m, streaming: false } : m)),
                 { id: nextMessageId(), role: "system", content: message, isError: true },
               ]);
             },
@@ -855,14 +874,22 @@ export default function ChatInterface() {
                 </div>
               )}
 
-              {msg.structuredData?.map((sd, i) => (
-                <div key={i} className="max-w-[90%] sm:max-w-[80%]">
-                  <StructuredDataBlock data={sd} />
-                </div>
-              ))}
+              {msg.structuredData?.map((sd, i) =>
+                sd ? (
+                  <div
+                    key={i}
+                    className="max-w-[90%] sm:max-w-[80%]"
+                    // ATS 카드는 규칙 65점 + 모델 35점이라 섞인 결과, 공고 · 매칭 카드는 모델 결과입니다
+                    {...aiAttrs(sd.type === "ats_analysis" ? "composite" : "generated")}
+                  >
+                    <StructuredDataBlock data={sd} />
+                  </div>
+                ) : null,
+              )}
 
-              {/* 내용이 있거나, 스트리밍 중이 아닌 메시지만 렌더 */}
-              {(msg.content || !msg.streaming) && (
+              {/* 내용이 있거나, 스트리밍이 끝난 메시지만 렌더. 오류 경로에서 카드만 살린 답(내용 · 사용량 없음)은 말풍선 없이 */}
+              {(msg.content || !msg.streaming) &&
+                !(!msg.content && !msg.usage && msg.structuredData?.length) && (
                 <MessageBubble
                   role={msg.role}
                   content={msg.content}
@@ -870,6 +897,8 @@ export default function ChatInterface() {
                   isSystem={msg.role === "system"}
                   timestamp={msg.timestamp}
                   streaming={msg.streaming}
+                  aiGenerated={msg.aiGenerated}
+                  usage={msg.usage}
                 />
               )}
 
@@ -984,6 +1013,7 @@ export default function ChatInterface() {
               onKeyDown={onKeyDown}
               placeholder={t("chat.placeholder")}
               aria-label={t("chat.placeholder")}
+              aria-describedby="chat-ai-notice"
               rows={1}
               disabled={aiLocked}
               className="flex-1 resize-none disabled:cursor-not-allowed disabled:opacity-50 min-w-0 rounded-xl border border-surface-border bg-surface-elevated px-3 py-2.5 text-base sm:px-4 sm:text-sm text-text-primary placeholder:text-text-secondary/50 outline-none transition-colors focus:border-accent/40 focus:ring-1 focus:ring-accent/20"
@@ -1019,6 +1049,10 @@ export default function ChatInterface() {
               </button>
             )}
           </div>
+          {/* AI 사전 고지: 첫 메시지를 보내기 전부터 입력창 바로 아래에 보입니다(lib/ai-label.ts) */}
+          <p id="chat-ai-notice" className="mt-2 text-[11px] leading-snug text-text-secondary">
+            {t("chat.aiNotice")}
+          </p>
         </div>
       </div>
 
@@ -1045,6 +1079,7 @@ export default function ChatInterface() {
             upsertItem={resume.upsertItem}
             removeItem={resume.removeItem}
             onClose={panelOpen ? closePanel : undefined}
+            aiFields={resume.aiFields}
           />
         </div>
       </aside>

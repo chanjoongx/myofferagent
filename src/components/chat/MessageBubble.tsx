@@ -6,6 +6,9 @@ import remarkGfm from "remark-gfm";
 import { Bot, ArrowRightLeft, Copy, Check } from "lucide-react";
 import { isSafeUrl } from "@/lib/url-utils";
 import { useLanguage } from "@/lib/i18n-context";
+import { aiAttrs } from "@/lib/ai-label";
+import { describeUsage } from "@/lib/usage-format";
+import type { RunUsage } from "@/lib/types";
 
 interface MessageBubbleProps {
   role: "user" | "assistant" | "system";
@@ -15,6 +18,10 @@ interface MessageBubbleProps {
   timestamp?: number;
   /** 스트리밍 중 — 커서를 표시하고 복사 버튼을 감춥니다 */
   streaming?: boolean;
+  /** 모델이 만든 답(환영 인사처럼 고정 문구는 아님). "AI 생성" 표시와 기계 판독 속성을 붙입니다 */
+  aiGenerated?: boolean;
+  /** 이 답에 쓴 토큰 · 웹 검색 수 (서버 done 이벤트) */
+  usage?: RunUsage;
 }
 
 /* ── react-markdown 커스텀 컴포넌트 (Tailwind 스타일링) ── */
@@ -147,6 +154,8 @@ function MessageBubble({
   isSystem,
   timestamp,
   streaming,
+  aiGenerated,
+  usage,
 }: MessageBubbleProps) {
   const { t, locale } = useLanguage();
   const [copied, setCopied] = useState(false);
@@ -186,6 +195,8 @@ function MessageBubble({
 
   const isUser = role === "user";
   const time = formatTime(timestamp, locale);
+  const markAi = !isUser && !!aiGenerated;
+  const usageText = markAi ? describeUsage(usage, t) : null;
 
   // 테이블 포함 메시지는 버블 너비를 확대하여 가독성 향상
   const hasTable = !isUser && content.includes("\n|") && content.includes("---|");
@@ -206,6 +217,7 @@ function MessageBubble({
 
       <div className={`flex flex-col gap-1 min-w-0 ${isUser ? "items-end" : "items-start"} ${bubbleMaxW}`}>
         <div
+          {...(markAi ? aiAttrs("generated") : {})}
           className={`max-w-full overflow-hidden ${
             isUser
               ? "rounded-2xl rounded-br-sm bg-accent text-surface px-4 py-2.5"
@@ -238,10 +250,19 @@ function MessageBubble({
           </div>
         </div>
 
-        {/* Footer: timestamp + copy */}
-        <div className={`flex items-center gap-2 px-1 ${isUser ? "justify-end" : "justify-start"}`}>
+        {/* Footer: AI 표시 + timestamp + 사용량 + copy (클립보드 복사에는 표시를 붙이지 않습니다) */}
+        <div className={`flex flex-wrap items-center gap-x-2 gap-y-0.5 px-1 ${isUser ? "justify-end" : "justify-start"}`}>
+          {markAi && !streaming && (
+            <span className="text-[10px] text-text-secondary">{t("ai.generated")}</span>
+          )}
           {time && (
             <span className="text-[10px] text-text-secondary/70">{time}</span>
+          )}
+          {usageText && !streaming && (
+            <span className="text-[10px] tabular-nums text-text-secondary/70" title={usageText.exact}>
+              <span className="sr-only">{t("usage.label")}: </span>
+              {usageText.short}
+            </span>
           )}
           {/* 스트리밍 중에는 불완전한 텍스트를 복사하지 않도록 감춥니다 */}
           {!streaming && (

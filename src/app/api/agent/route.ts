@@ -36,6 +36,7 @@ import { decideAccess, DENIAL_STATUS, getAgentAccess, isByokEnabled } from '@/li
 import { classifyUserKeyError } from '@/lib/agents/provider-errors';
 import { redactSecrets } from '@/lib/redact';
 import { isJsonContentType, readBodyCapped } from '@/lib/read-body';
+import { fromAgentUsage, toRunUsage, usageLogLine, type UsageLogFields } from '@/lib/agents/usage';
 import type {
   AgentRequest,
   AgentResponse,
@@ -301,6 +302,7 @@ export async function POST(req: Request): Promise<Response> {
     /* ── 스트리밍 실행 ──
      * `signal`을 넘겨야 사용자가 중지를 눌렀을 때 에이전트 루프와 OpenAI 요청이
      * 실제로 끊깁니다. 없으면 화면만 멈추고 서버는 끝까지 돌며 토큰을 태웁니다. */
+    const startedAt = Date.now();
     const streamed = await getRunner(llm).run(startAgent, inputItems, {
       context: ctx,
       stream: true,
@@ -316,6 +318,39 @@ export async function POST(req: Request): Promise<Response> {
       if (ctx.emitted.match) out.push({ type: 'match_analysis', data: ctx.emitted.match });
       if (ctx.emitted.ats) out.push({ type: 'ats_analysis', data: ctx.emitted.ats });
       return out;
+    };
+
+    /**
+     * 실행 한 번의 사용량을 서버 로그 한 줄로 남기고 화면용 합계를 돌려준다.
+     * 정상 종료 · 중단 · 오류 모두 한 번씩 부릅니다(중단돼도 이미 쓴 토큰은 과금됩니다).
+     * 로그에는 수치와 공급자 · 모델 · 키 출처만 들어갑니다. 본문 · 이력서 · 키 · 초대 코드는 넣지 않습니다.
+     */
+    let usageLogged = false;
+    const reportUsage = (outcome: UsageLogFields['outcome'], webSearches: number) => {
+      let agentUsage = fromAgentUsage(undefined);
+      try {
+        agentUsage = fromAgentUsage(streamed.state.usage);
+      } catch {
+        /* 상태를 못 읽으면 도구 쪽만 남깁니다 */
+      }
+      const total = toRunUsage(agentUsage, ctx.toolUsage, webSearches);
+      // done 을 보낸 뒤 오류가 나 catch 로 와도 한 실행은 한 줄입니다
+      if (usageLogged) return total;
+      usageLogged = true;
+      console.log(
+        usageLogLine({
+          session: safeSession,
+          outcome,
+          provider: llm.provider,
+          model: llm.models.standard,
+          keySource: llm.keySource,
+          agent: agentUsage,
+          tools: ctx.toolUsage,
+          webSearches,
+          ms: Date.now() - startedAt,
+        }),
+      );
+      return total;
     };
 
     const encoderStream = new ReadableStream<Uint8Array>({
@@ -428,6 +463,17 @@ export async function POST(req: Request): Promise<Response> {
           // 중간에 끊긴 채 정상 완료처럼 보입니다).
           const outputWithNotice = terminationNotice ? finalOutput + terminationNotice : finalOutput;
 
+          const usage = reportUsage(
+            terminationNotice === NOTICE.search
+              ? 'search_limit'
+              : terminationNotice === NOTICE.timeout
+                ? 'timeout'
+                : abort.signal.aborted
+                  ? 'aborted'
+                  : 'done',
+            webSearches,
+          );
+
           send({
             type: 'done',
             payload: {
@@ -437,6 +483,7 @@ export async function POST(req: Request): Promise<Response> {
               structuredData: collectStructured(),
               ...(ctx.resumeTouched ? { resumeDoc: ctx.resume } : {}),
               ...(streamed.lastResponseId ? { lastResponseId: streamed.lastResponseId } : {}),
+              usage,
             } satisfies AgentResponse,
           });
 
@@ -469,6 +516,13 @@ export async function POST(req: Request): Promise<Response> {
           if (ctx.resumeTouched) {
             send({ type: 'resume', doc: ctx.resume });
           }
+          /* 카드도 같은 이유로 살립니다. analyze_ats 가 끝난(과금된) 뒤 마지막 턴이 실패하면
+           * 예전에는 ATS 카드가 오류와 함께 사라졌습니다(TECHNICAL.md §14). */
+          const structured = collectStructured();
+          if (structured.length > 0) {
+            send({ type: 'structured', data: structured });
+          }
+          reportUsage('error', webSearches);
           /* 방문자 키의 문제(오타 · 크레딧 · 모델 권한)는 본인이 고칠 수 있으니 코드로 알리고 화면이 번역합니다 */
           const keyProblem = llm.keySource === 'user' ? classifyUserKeyError(err) : null;
           send({

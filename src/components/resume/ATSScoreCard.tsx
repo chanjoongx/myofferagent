@@ -1,6 +1,7 @@
 "use client";
 
 import { useLanguage } from "@/lib/i18n-context";
+import AiBadge from "@/components/ui/AiBadge";
 import type { ATSAnalysis } from "@/lib/types";
 
 interface ATSScoreCardProps {
@@ -89,7 +90,10 @@ export default function ATSScoreCard({ analysis }: ATSScoreCardProps) {
   const { t } = useLanguage();
 
   return (
-    <div className="rounded-2xl border border-surface-border bg-surface-elevated p-6 space-y-6">
+    <div className="relative rounded-2xl border border-surface-border bg-surface-elevated p-6 space-y-6">
+      {/* 규칙 65점 + 모델 35점이 섞인 결과라 "AI 활용" 표시 (기계 판독 속성은 감싸는 요소에) */}
+      <AiBadge kind="composite" className="absolute right-4 top-4" />
+
       {/* Overall */}
       <div className="flex flex-col items-center gap-2">
         <ScoreRing score={analysis.overallScore} />

@@ -8,7 +8,7 @@
  * 처리합니다.
  */
 
-import type { AgentRequest, AgentResponse, AgentStreamEvent } from './types';
+import type { AgentRequest, AgentResponse, AgentStreamEvent, StructuredData } from './types';
 import type { ResumeDocument } from './resume/schema';
 
 export interface StreamHandlers {
@@ -20,6 +20,8 @@ export interface StreamHandlers {
   onDelta?: (text: string) => void;
   /** 이력서 변경분 (오류로 끝나는 경우에도 도착할 수 있음) */
   onResume?: (doc: ResumeDocument) => void;
+  /** 도구가 만든 카드. 오류로 끝나는 실행에서만 따로 옵니다(정상 종료면 onDone 의 structuredData) */
+  onStructured?: (data: StructuredData[]) => void;
   /** 정상 종료 */
   onDone?: (payload: AgentResponse) => void;
   /** 오류 */
@@ -42,6 +44,9 @@ function dispatch(event: AgentStreamEvent, h: StreamHandlers): void {
       break;
     case 'resume':
       h.onResume?.(event.doc);
+      break;
+    case 'structured':
+      h.onStructured?.(event.data);
       break;
     case 'done':
       h.onDone?.(event.payload);

@@ -24,10 +24,13 @@ import {
   X,
 } from 'lucide-react';
 import EditableText from './EditableText';
+import AiBadge from '@/components/ui/AiBadge';
 import { useLanguage } from '@/lib/i18n-context';
 import { useToast } from '@/components/ui/Toast';
 import { exportResume, type ExportFormat } from '@/lib/resume/export';
-import type { ResumeDocument, ListSection, CompletenessResult } from '@/lib/resume/schema';
+import { scoreRules, type RuleScores } from '@/lib/resume/ats';
+import { entryPath, hasAiUnder } from '@/lib/resume/provenance';
+import { isEmptyResume, type ResumeDocument, type ListSection, type CompletenessResult } from '@/lib/resume/schema';
 
 interface ResumePanelProps {
   doc: ResumeDocument;
@@ -40,6 +43,8 @@ interface ResumePanelProps {
   removeItem: (section: ListSection, id: string) => void;
   /** 폰 서랍으로 열렸을 때만. 머리줄에 닫기 단추를 둡니다(제목을 두 번 보이지 않게) */
   onClose?: () => void;
+  /** 에이전트가 쓴 칸의 경로 (`lib/resume/provenance.ts`). 패널 표시와 내보내기 메타데이터에 씁니다 */
+  aiFields: ReadonlySet<string>;
 }
 
 /* ────────────────────────────────────────────
@@ -71,18 +76,22 @@ function Section({
   title,
   onAdd,
   addLabel,
+  badge,
   children,
 }: {
   title: string;
   onAdd?: () => void;
   addLabel?: string;
+  /** 제목 옆 표시 (에이전트가 쓴 칸이 있을 때 AI 표시) */
+  badge?: React.ReactNode;
   children: React.ReactNode;
 }) {
   return (
     <section className="space-y-2">
       <div className="flex items-center justify-between border-b border-surface-border pb-1">
-        <h3 className="text-[11px] font-semibold uppercase tracking-[0.12em] text-text-secondary">
+        <h3 className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.12em] text-text-secondary">
           {title}
+          {badge}
         </h3>
         {onAdd && (
           <button
@@ -103,14 +112,18 @@ function Section({
 function EntryCard({
   onRemove,
   removeLabel,
+  ai = false,
   children,
 }: {
   onRemove: () => void;
   removeLabel: string;
+  /** 에이전트가 쓴 칸이 하나라도 있으면 삭제 단추 왼쪽에 "AI" 표시 (첫 칸은 pr-14 로 자리를 비움) */
+  ai?: boolean;
   children: React.ReactNode;
 }) {
   return (
     <div className="group relative rounded-lg border border-transparent p-2 transition-colors hover:border-surface-border hover:bg-surface/30">
+      {ai && <AiBadge compact className="absolute right-7 top-[9px]" />}
       <button
         onClick={onRemove}
         className="absolute right-1.5 top-1.5 rounded p-1 text-text-secondary/40 opacity-0 transition-all hover:bg-red-500/10 hover:text-red-400 light:hover:text-red-600 focus:opacity-100 group-hover:opacity-100"
@@ -131,10 +144,12 @@ function BulletEditor({
   bullets,
   onChange,
   label,
+  ai = false,
 }: {
   bullets: string[];
   onChange: (next: string[]) => void;
   label: string;
+  ai?: boolean;
 }) {
   const { t } = useLanguage();
 
@@ -151,6 +166,7 @@ function BulletEditor({
             multiline
             ariaLabel={`${label} ${i + 1}`}
             className="text-[12px] leading-snug"
+            ai={ai}
           />
           <button
             onClick={() => onChange(bullets.filter((_, j) => j !== i))}
@@ -202,10 +218,12 @@ function CsvField({
   label,
   values,
   onChange,
+  ai = false,
 }: {
   label: string;
   values: string[];
   onChange: (next: string[]) => void;
+  ai?: boolean;
 }) {
   const { draft, onDraftChange } = useCsvDraft(values, onChange);
   return (
@@ -217,6 +235,7 @@ function CsvField({
         multiline
         ariaLabel={label}
         className="text-[12px] leading-snug"
+        ai={ai}
       />
     </div>
   );
@@ -227,10 +246,12 @@ function TechField({
   values,
   onChange,
   label,
+  ai = false,
 }: {
   values: string[];
   onChange: (next: string[]) => void;
   label: string;
+  ai?: boolean;
 }) {
   const { draft, onDraftChange } = useCsvDraft(values, onChange);
   return (
@@ -240,7 +261,65 @@ function TechField({
       placeholder={label}
       ariaLabel={label}
       className="text-[12px]"
+      ai={ai}
     />
+  );
+}
+
+/* ────────────────────────────────────────────
+   규칙 점검 (ATS 100점 가운데 규칙 65점, 모델 호출 없음)
+   ────────────────────────────────────────────
+ * `lib/resume/ats.ts` 의 scoreRules 를 브라우저에서 바로 돌립니다. analyze_ats 가 쓰는 것과 같은 함수라
+ * 에이전트의 ATS 카드와 이 네 점수는 같습니다. 운영자 키가 닫혀 있고 방문자 키가 없어도 보입니다.
+ * 항목별 지적 문구(issues)는 한국어로만 있어 여기서는 점수만 보여 줍니다. */
+
+const RULE_SECTIONS: Array<[keyof RuleScores, string]> = [
+  ['formatCompatibility', 'ats.formatCompatibility'],
+  ['structuralCompleteness', 'ats.structuralCompleteness'],
+  ['achievementQuality', 'ats.achievementQuality'],
+  ['readability', 'ats.readability'],
+];
+const RULE_MAX = 65;
+
+function RuleCheck({ doc }: { doc: ResumeDocument }) {
+  const { t } = useLanguage();
+  const rules = scoreRules(doc);
+  const total = Math.round(RULE_SECTIONS.reduce((n, [key]) => n + rules[key].score, 0) * 10) / 10;
+
+  return (
+    <details className="group rounded-lg border border-surface-border bg-surface/40 px-2.5 py-1.5">
+      <summary className="flex min-h-6 cursor-pointer list-none items-center justify-between gap-2 text-[11px] font-medium text-text-secondary [&::-webkit-details-marker]:hidden">
+        <span className="inline-flex items-center gap-1.5">
+          <ChevronDown className="h-3 w-3 -rotate-90 transition-transform group-open:rotate-0" aria-hidden />
+          {t('ats.rules.title')}
+        </span>
+        <span className="font-mono tabular-nums text-text-primary">
+          {total} / {RULE_MAX}
+        </span>
+      </summary>
+      <div className="mt-2 space-y-2">
+        {RULE_SECTIONS.map(([key, label]) => {
+          const s = rules[key];
+          return (
+            <div key={key}>
+              <div className="mb-0.5 flex justify-between gap-2 text-[11px] text-text-secondary">
+                <span>{t(label)}</span>
+                <span className="font-mono tabular-nums">
+                  {s.score}/{s.maxScore}
+                </span>
+              </div>
+              <div className="h-1 overflow-hidden rounded-full bg-surface-border">
+                <div
+                  className="h-full rounded-full bg-accent transition-all duration-500"
+                  style={{ width: `${Math.round((s.score / s.maxScore) * 100)}%` }}
+                />
+              </div>
+            </div>
+          );
+        })}
+        <p className="text-[10px] leading-snug text-text-secondary">{t('ats.rules.hint')}</p>
+      </div>
+    </details>
   );
 }
 
@@ -264,10 +343,15 @@ export default function ResumePanel({
   upsertItem,
   removeItem,
   onClose,
+  aiFields,
 }: ResumePanelProps) {
   const { t } = useLanguage();
   const { toast } = useToast();
   const [busy, setBusy] = useState<ExportFormat | null>(null);
+  /** 이 칸 · 이 항목을 에이전트가 썼는가 */
+  const aiAt = (section: ListSection, id: string, field: string) => aiFields.has(entryPath(section, id, field));
+  const aiEntry = (section: ListSection, id: string) => hasAiUnder(aiFields, entryPath(section, id));
+  const basicsAi = hasAiUnder(aiFields, 'basics.');
 
   const handleExport = useCallback(
     async (format: ExportFormat) => {
@@ -277,7 +361,7 @@ export default function ResumePanel({
       }
       setBusy(format);
       try {
-        await exportResume(doc, format);
+        await exportResume(doc, format, { aiFields });
       } catch (err) {
         console.error('[export]', err);
         toast(t('resume.exportFailed'), 'error');
@@ -285,7 +369,7 @@ export default function ResumePanel({
         setBusy(null);
       }
     },
-    [doc, completeness.isExportable, toast, t],
+    [doc, aiFields, completeness.isExportable, toast, t],
   );
 
   return (
@@ -309,14 +393,19 @@ export default function ResumePanel({
 
       {/* ── 본문 ── */}
       <div className="custom-scrollbar min-h-0 flex-1 space-y-5 overflow-y-auto px-4 py-4">
+        {/* 규칙 점검: 빈 이력서에는 보이지 않습니다 */}
+        {!isEmptyResume(doc) && <RuleCheck doc={doc} />}
+
         {/* 인적사항 */}
-        <div className="space-y-1">
+        <div className="relative space-y-1">
+          {basicsAi && <AiBadge compact className="absolute right-0 top-2" />}
           <EditableText
             value={doc.basics.name}
             onChange={(v) => setBasicsField('name', v)}
             placeholder={t('resume.field.name')}
             ariaLabel={t('resume.field.name')}
-            className="text-lg font-bold"
+            className={`text-lg font-bold ${basicsAi ? 'pr-8' : ''}`}
+            ai={aiFields.has('basics.name')}
           />
           <div className="grid grid-cols-2 gap-x-2 gap-y-0.5 text-[12px] text-text-secondary">
             {(
@@ -336,6 +425,7 @@ export default function ResumePanel({
                 placeholder={label}
                 ariaLabel={label}
                 className="text-[12px]"
+                ai={aiFields.has(`basics.${field}`)}
               />
             ))}
           </div>
@@ -352,7 +442,9 @@ export default function ResumePanel({
             placeholder={t('resume.targetRolePlaceholder')}
             ariaLabel={t('resume.field.targetRole')}
             className="text-[12px]"
+            ai={aiFields.has('targetRole')}
           />
+          {aiFields.has('targetRole') && <AiBadge compact />}
         </div>
 
         {/* 학력 */}
@@ -366,18 +458,21 @@ export default function ResumePanel({
               key={e.id}
               onRemove={() => removeItem('education', e.id)}
               removeLabel={t('resume.removeEntry')}
+              ai={aiEntry('education', e.id)}
             >
               <EditableText
                 value={e.school}
                 onChange={(v) => upsertItem('education', { id: e.id, school: v })}
+                ai={aiAt('education', e.id, 'school')}
                 placeholder={t('resume.field.school')}
                 ariaLabel={t('resume.field.school')}
-                className="pr-6 text-[13px] font-semibold"
+                className={`${aiEntry('education', e.id) ? 'pr-14' : 'pr-6'} text-[13px] font-semibold`}
               />
               <div className="grid grid-cols-2 gap-x-2 text-[12px] text-text-secondary">
                 <EditableText
                   value={e.degree}
                   onChange={(v) => upsertItem('education', { id: e.id, degree: v })}
+                  ai={aiAt('education', e.id, 'degree')}
                   placeholder={t('resume.field.degree')}
                   ariaLabel={t('resume.field.degree')}
                   className="text-[12px]"
@@ -385,6 +480,7 @@ export default function ResumePanel({
                 <EditableText
                   value={e.major}
                   onChange={(v) => upsertItem('education', { id: e.id, major: v })}
+                  ai={aiAt('education', e.id, 'major')}
                   placeholder={t('resume.field.major')}
                   ariaLabel={t('resume.field.major')}
                   className="text-[12px]"
@@ -392,6 +488,7 @@ export default function ResumePanel({
                 <EditableText
                   value={e.startDate}
                   onChange={(v) => upsertItem('education', { id: e.id, startDate: v })}
+                  ai={aiAt('education', e.id, 'startDate')}
                   placeholder={t('resume.field.startDate')}
                   ariaLabel={t('resume.field.startDate')}
                   className="text-[12px]"
@@ -399,6 +496,7 @@ export default function ResumePanel({
                 <EditableText
                   value={e.endDate}
                   onChange={(v) => upsertItem('education', { id: e.id, endDate: v })}
+                  ai={aiAt('education', e.id, 'endDate')}
                   placeholder={t('resume.field.endDate')}
                   ariaLabel={t('resume.field.endDate')}
                   className="text-[12px]"
@@ -406,6 +504,7 @@ export default function ResumePanel({
                 <EditableText
                   value={e.gpa}
                   onChange={(v) => upsertItem('education', { id: e.id, gpa: v })}
+                  ai={aiAt('education', e.id, 'gpa')}
                   placeholder="GPA"
                   ariaLabel="GPA"
                   className="text-[12px]"
@@ -426,18 +525,21 @@ export default function ResumePanel({
               key={x.id}
               onRemove={() => removeItem('experience', x.id)}
               removeLabel={t('resume.removeEntry')}
+              ai={aiEntry('experience', x.id)}
             >
               <EditableText
                 value={x.title}
                 onChange={(v) => upsertItem('experience', { id: x.id, title: v })}
+                ai={aiAt('experience', x.id, 'title')}
                 placeholder={t('resume.field.title')}
                 ariaLabel={t('resume.field.title')}
-                className="pr-6 text-[13px] font-semibold"
+                className={`${aiEntry('experience', x.id) ? 'pr-14' : 'pr-6'} text-[13px] font-semibold`}
               />
               <div className="grid grid-cols-2 gap-x-2 text-[12px] text-text-secondary">
                 <EditableText
                   value={x.company}
                   onChange={(v) => upsertItem('experience', { id: x.id, company: v })}
+                  ai={aiAt('experience', x.id, 'company')}
                   placeholder={t('resume.field.company')}
                   ariaLabel={t('resume.field.company')}
                   className="text-[12px]"
@@ -445,6 +547,7 @@ export default function ResumePanel({
                 <EditableText
                   value={x.location}
                   onChange={(v) => upsertItem('experience', { id: x.id, location: v })}
+                  ai={aiAt('experience', x.id, 'location')}
                   placeholder={t('resume.field.location')}
                   ariaLabel={t('resume.field.location')}
                   className="text-[12px]"
@@ -452,6 +555,7 @@ export default function ResumePanel({
                 <EditableText
                   value={x.startDate}
                   onChange={(v) => upsertItem('experience', { id: x.id, startDate: v })}
+                  ai={aiAt('experience', x.id, 'startDate')}
                   placeholder={t('resume.field.startDate')}
                   ariaLabel={t('resume.field.startDate')}
                   className="text-[12px]"
@@ -461,6 +565,7 @@ export default function ResumePanel({
                 <EditableText
                   value={x.current ? '' : x.endDate}
                   onChange={(v) => upsertItem('experience', { id: x.id, endDate: v, current: false })}
+                  ai={aiAt('experience', x.id, 'endDate')}
                   placeholder={x.current ? t('resume.present') : t('resume.field.endDate')}
                   ariaLabel={t('resume.field.endDate')}
                   className="text-[12px]"
@@ -470,6 +575,7 @@ export default function ResumePanel({
                 bullets={x.bullets}
                 onChange={(next) => upsertItem('experience', { id: x.id, bullets: next })}
                 label={t('resume.bullet')}
+                ai={aiAt('experience', x.id, 'bullets')}
               />
             </EntryCard>
           ))}
@@ -486,23 +592,27 @@ export default function ResumePanel({
               key={p.id}
               onRemove={() => removeItem('projects', p.id)}
               removeLabel={t('resume.removeEntry')}
+              ai={aiEntry('projects', p.id)}
             >
               <EditableText
                 value={p.name}
                 onChange={(v) => upsertItem('projects', { id: p.id, name: v })}
+                ai={aiAt('projects', p.id, 'name')}
                 placeholder={t('resume.field.projectName')}
                 ariaLabel={t('resume.field.projectName')}
-                className="pr-6 text-[13px] font-semibold"
+                className={`${aiEntry('projects', p.id) ? 'pr-14' : 'pr-6'} text-[13px] font-semibold`}
               />
               <div className="grid grid-cols-2 gap-x-2 text-[12px] text-text-secondary">
                 <TechField
                   values={p.tech}
                   onChange={(next) => upsertItem('projects', { id: p.id, tech: next })}
                   label={t('resume.field.tech')}
+                  ai={aiAt('projects', p.id, 'tech')}
                 />
                 <EditableText
                   value={p.url}
                   onChange={(v) => upsertItem('projects', { id: p.id, url: v })}
+                  ai={aiAt('projects', p.id, 'url')}
                   placeholder="URL"
                   ariaLabel="URL"
                   className="text-[12px]"
@@ -512,13 +622,17 @@ export default function ResumePanel({
                 bullets={p.bullets}
                 onChange={(next) => upsertItem('projects', { id: p.id, bullets: next })}
                 label={t('resume.bullet')}
+                ai={aiAt('projects', p.id, 'bullets')}
               />
             </EntryCard>
           ))}
         </Section>
 
         {/* 스킬 */}
-        <Section title={t('resume.section.skills')}>
+        <Section
+          title={t('resume.section.skills')}
+          badge={hasAiUnder(aiFields, 'skills.') ? <AiBadge compact /> : null}
+        >
           <div className="space-y-1">
             {(
               [
@@ -532,6 +646,7 @@ export default function ResumePanel({
                 label={label}
                 values={doc.skills[key]}
                 onChange={(next) => patch({ skills: { ...doc.skills, [key]: next } })}
+                ai={aiFields.has(`skills.${key}`)}
               />
             ))}
           </div>

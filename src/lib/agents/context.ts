@@ -23,6 +23,7 @@ import type { Locale } from '@/lib/i18n';
 import type { ATSAnalysis, MatchAnalysis, JobSearchResult } from '@/lib/types';
 import { emptyResume, type ResumeDocument } from '@/lib/resume/schema';
 import type { LlmConfig } from './llm-config';
+import { emptyTally, type UsageTally } from './usage';
 
 export interface AppContext {
   /** 이력서 정본. 도구가 직접 수정합니다. */
@@ -46,6 +47,12 @@ export interface AppContext {
    * 한 번의 도구 호출이 최악의 경우 2분 넘게 Worker 시간을 태웁니다.
    */
   signal?: AbortSignal;
+
+  /**
+   * 도구가 `callJson` 으로 직접 부른 모델 호출의 사용량. Agents SDK 는 이 호출을 모르므로
+   * 여기에 따로 모으고, route 가 실행 끝에 SDK 쪽 사용량과 더합니다(`usage.ts`).
+   */
+  toolUsage: UsageTally;
 
   /** 이번 턴에 이력서가 변경되었는지 (변경 시에만 클라이언트로 되돌려 보냄) */
   resumeTouched: boolean;
@@ -73,6 +80,7 @@ export function createContext(init: {
     locale: init.locale ?? 'en',
     signal: init.signal,
     llm: init.llm,
+    toolUsage: emptyTally(),
     resumeTouched: false,
     emitted: { ats: null, jobs: null, match: null },
   };

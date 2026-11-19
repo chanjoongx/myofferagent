@@ -26,6 +26,7 @@ import {
   convertInchesToTwip,
 } from 'docx';
 import type { ResumeDocument } from '../schema';
+import { docxAiProperties } from '../ai-metadata';
 import {
   formatDateRange,
   formatEducationDate,
@@ -201,7 +202,10 @@ function renderSection(doc: ResumeDocument, key: SectionKey): Paragraph[] {
 }
 
 /** ResumeDocument를 .docx Blob으로 만든다 (브라우저에서 실행). */
-export async function toDocxBlob(doc: ResumeDocument): Promise<Blob> {
+export async function toDocxBlob(
+  doc: ResumeDocument,
+  options: { aiAssisted?: boolean } = {},
+): Promise<Blob> {
   const children: Paragraph[] = [];
 
   /* ── 이름 ── */
@@ -233,7 +237,9 @@ export async function toDocxBlob(doc: ResumeDocument): Promise<Blob> {
 
   const document = new Document({
     creator: 'My Offer Agent',
-    title: doc.basics.name ? `${doc.basics.name} — Resume` : 'Resume',
+    title: doc.basics.name ? `${doc.basics.name} Resume` : 'Resume',
+    // 에이전트가 쓴 칸이 있으면 설명 · 사용자 지정 속성에 AI 표시 (ai-metadata.ts)
+    ...docxAiProperties(options.aiAssisted ?? false),
     styles: {
       default: {
         document: { run: { font: FONT, size: BODY_HALF_PT } },

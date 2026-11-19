@@ -146,6 +146,7 @@ Shape:
        * 빠진 이력서로 지원하게 됩니다. 임포트당 한 번뿐인 호출이라
        * 비용 차이보다 누락 위험이 훨씬 비쌉니다. */
       llm: ctx.llm,
+      usage: ctx.toolUsage,
       maxTokens: 4_000,
       signal: ctx.signal,
     });
@@ -259,6 +260,7 @@ Return JSON:
 
     const llm = await callJson(LlmScoreSchema, system, payload, {
       llm: ctx.llm,
+      usage: ctx.toolUsage,
       maxTokens: 2_000,
       signal: ctx.signal,
     });

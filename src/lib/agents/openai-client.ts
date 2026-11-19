@@ -18,6 +18,7 @@ import 'server-only';
 
 import type { z } from 'zod';
 import type { LlmConfig, ReasoningEffort } from './llm-config';
+import { addChatUsage, type UsageTally } from './usage';
 
 const MAX_RETRIES = 2;
 const RETRY_BASE_MS = 800;
@@ -36,6 +37,11 @@ export interface CallOptions {
   /** JSON 강제 여부 */
   json?: boolean;
   signal?: AbortSignal;
+  /**
+   * 응답을 받은 호출마다 사용량을 더할 곳(보통 `ctx.toolUsage`). 스키마 복구 재시도와 본문 없이
+   * 끝난 응답도 과금되므로 함께 셉니다.
+   */
+  usage?: UsageTally;
 }
 
 class OpenAIError extends Error {
@@ -167,7 +173,9 @@ export async function callText(
       if (res.ok) {
         const data = (await res.json()) as {
           choices?: Array<{ message?: { content?: string | null }; finish_reason?: string }>;
+          usage?: unknown;
         };
+        if (options.usage) addChatUsage(options.usage, data.usage);
         const content = data.choices?.[0]?.message?.content;
         /* 출력 한도에 걸려 본문 없이 끝난 경우: 같은 요청을 다시 보내도 같은 결과라
          * 재시도하지 않고 바로 알립니다 (Meta 실측: 추론 토큰이 한도를 먼저 씀). */

@@ -12,7 +12,7 @@
  * 실제 저장소는 `store.ts`에 있고, 이 훅은 그 위의 얇은 래퍼입니다.
  */
 
-import { useSyncExternalStore, useCallback } from 'react';
+import { useSyncExternalStore, useCallback, useMemo } from 'react';
 import {
   subscribe,
   getSnapshot,
@@ -21,6 +21,14 @@ import {
   updateResume,
   resetResume,
 } from './store';
+import {
+  subscribeAiPaths,
+  getAiPathsSnapshot,
+  getAiPathsServerSnapshot,
+  setAiPaths,
+  clearAiPaths,
+} from './provenance-store';
+import { activeAiPaths, nextAiPaths } from './provenance';
 import {
   upsertListItem,
   removeListItem,
@@ -33,6 +41,9 @@ import {
 
 export function useResume() {
   const doc = useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
+  const aiStored = useSyncExternalStore(subscribeAiPaths, getAiPathsSnapshot, getAiPathsServerSnapshot);
+  /** 에이전트가 쓴 칸 가운데 지금 값이 남은 것 (`provenance.ts`) */
+  const aiFields = useMemo(() => activeAiPaths(aiStored, doc), [aiStored, doc]);
 
   /** 최상위 필드 부분 수정 (편집 패널용) */
   const patch = useCallback((partial: Partial<ResumeDocument>) => {
@@ -66,11 +77,19 @@ export function useResume() {
     // 던지지 않게 합니다 (onDone에서 던지면 말풍선이 영원히 스트리밍 상태로 남습니다).
     const safeServer = coerceResume(server);
     updateResume((ours) => threeWayMerge(base, ours, safeServer));
+    // 병합 뒤 서버 값이 남은 칸을 "에이전트가 쓴 칸"으로 적어 둡니다 (updateResume 은 동기라 바로 읽힘)
+    setAiPaths(nextAiPaths(getAiPathsSnapshot(), base, safeServer, getSnapshot()));
+  }, []);
+
+  const reset = useCallback(() => {
+    resetResume();
+    clearAiPaths();
   }, []);
 
   return {
     doc,
     completeness: completeness(doc),
+    aiFields,
     /** 서버 문서 적용 (3-way 병합) */
     applyServerDoc,
     /** 무조건 교체 — 병합이 필요 없는 경우에만 */
@@ -79,6 +98,6 @@ export function useResume() {
     setBasicsField,
     upsertItem,
     removeItem,
-    reset: resetResume,
+    reset,
   };
 }

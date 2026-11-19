@@ -19,6 +19,15 @@
 import type { ResumeDocument } from './schema';
 import { toMarkdown } from './render/markdown';
 import { toPrintHtml, resumeFileName, type PrintOptions } from './render/print-html';
+import { toResumeJson, withMarkdownAiNote } from './ai-metadata';
+
+/**
+ * 파일에 남길 출처. `aiFields` 는 에이전트가 쓴 칸의 경로(`provenance.ts`)이고, 비어 있으면
+ * 사람이 쓴 이력서로 보고 AI 표시를 넣지 않습니다.
+ */
+export interface ExportProvenance {
+  aiFields?: Iterable<string>;
+}
 
 /** Blob을 파일로 다운로드시킨다. */
 export function downloadBlob(blob: Blob, fileName: string): void {
@@ -42,13 +51,13 @@ function downloadText(content: string, fileName: string, mime: string): void {
    텍스트 계열 내보내기
    ──────────────────────────────────────────── */
 
-export function exportMarkdown(doc: ResumeDocument): void {
-  downloadText(toMarkdown(doc), resumeFileName(doc, 'md'), 'text/markdown');
+export function exportMarkdown(doc: ResumeDocument, aiAssisted = false): void {
+  downloadText(withMarkdownAiNote(toMarkdown(doc), aiAssisted), resumeFileName(doc, 'md'), 'text/markdown');
 }
 
-/** 정본 JSON — 나중에 다시 불러오거나 백업하는 용도 */
-export function exportJson(doc: ResumeDocument): void {
-  downloadText(JSON.stringify(doc, null, 2), resumeFileName(doc, 'json'), 'application/json');
+/** 정본 JSON. 백업용이며, 최상위의 AI 메타데이터 필드는 다시 읽을 때 버려집니다(ai-metadata.ts) */
+export function exportJson(doc: ResumeDocument, aiFields: Iterable<string> = []): void {
+  downloadText(toResumeJson(doc, aiFields), resumeFileName(doc, 'json'), 'application/json');
 }
 
 /* ────────────────────────────────────────────
@@ -127,9 +136,9 @@ export function exportPdf(doc: ResumeDocument, options?: PrintOptions): Promise<
  * `docx` 패키지는 무겁기 때문에 **동적 import**로 분리했습니다 —
  * 실제로 DOCX를 누르는 사용자만 번들을 내려받습니다.
  */
-export async function exportDocx(doc: ResumeDocument): Promise<void> {
+export async function exportDocx(doc: ResumeDocument, aiAssisted = false): Promise<void> {
   const { toDocxBlob } = await import('./render/docx');
-  const blob = await toDocxBlob(doc);
+  const blob = await toDocxBlob(doc, { aiAssisted });
   downloadBlob(blob, resumeFileName(doc, 'docx'));
 }
 
@@ -140,16 +149,20 @@ export type ExportFormat = (typeof EXPORT_FORMATS)[number];
 export async function exportResume(
   doc: ResumeDocument,
   format: ExportFormat,
+  provenance: ExportProvenance = {},
   options?: PrintOptions,
 ): Promise<void> {
+  const aiFields = [...(provenance.aiFields ?? [])];
+  const aiAssisted = aiFields.length > 0;
   switch (format) {
     case 'pdf':
+      // 브라우저 인쇄 PDF 에는 메타데이터를 넣을 수 없습니다(ai-metadata.ts 머리 주석)
       return exportPdf(doc, options);
     case 'docx':
-      return exportDocx(doc);
+      return exportDocx(doc, aiAssisted);
     case 'md':
-      return exportMarkdown(doc);
+      return exportMarkdown(doc, aiAssisted);
     case 'json':
-      return exportJson(doc);
+      return exportJson(doc, aiFields);
   }
 }

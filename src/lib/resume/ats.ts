@@ -177,6 +177,112 @@ function wordCount(doc: ResumeDocument): number {
 }
 
 /* ────────────────────────────────────────────
+   지적 문구 (한국어 · 영어)
+   ────────────────────────────────────────────
+ * 예전에는 한국어만 있어 영어 화면은 점수만 보여 줬습니다. 점수 계산과 문구를 떼어 두어,
+ * 같은 규칙이 어느 언어로 나오든 점수는 같습니다. present · missing 의 섹션 이름(Contact 등)은
+ * 화면이 키처럼 쓰는 값이라 두 언어 모두 영어 그대로입니다. */
+
+export type RuleLocale = 'ko' | 'en';
+
+interface RuleText {
+  noName: string;
+  badEmail: (email: string) => string;
+  noEmail: string;
+  addPhone: string;
+  addLinks: string;
+  empty: string;
+  longish: (words: number) => string;
+  tooLong: (words: number) => string;
+  leakage: string;
+  bareGpa: (gpa: string) => string;
+  korean: string;
+  noBullets: string;
+  nothingToRead: string;
+  bulletsTooLong: (n: number, max: number) => string;
+  bulletsTooShort: (n: number, min: number) => string;
+  firstPerson: (n: number) => string;
+  strengths: Record<keyof ATSAnalysis['sections'], string>;
+  hasExperience: string;
+  addKeywords: (list: string) => string;
+  moreKeywords: string;
+  quantify: string;
+  missingSections: (list: string) => string;
+  grammarFix: (error: string) => string;
+}
+
+const RULE_TEXT: Record<RuleLocale, RuleText> = {
+  ko: {
+    noName: '이름이 없습니다. ATS가 지원자를 식별하지 못합니다',
+    badEmail: (email) => `이메일 형식이 올바르지 않습니다: ${email}`,
+    noEmail: '이메일이 없습니다. 연락 수단은 필수입니다',
+    addPhone: '전화번호 또는 거주 지역을 추가하세요',
+    addLinks: 'LinkedIn 또는 GitHub 링크를 추가하세요',
+    empty: '내용이 비어 있습니다',
+    longish: (w) => `분량이 다소 많습니다(약 ${w} 단어). 1페이지로 줄이세요`,
+    tooLong: (w) => `분량이 1페이지를 넘습니다(약 ${w} 단어). 신입은 1페이지가 표준입니다`,
+    leakage: '생년월일·성별·결혼 여부·국적은 미국 이력서에서 반드시 빼야 합니다 (차별 이슈)',
+    bareGpa: (gpa) => `GPA에 만점을 함께 표기하세요 (예: ${gpa}/4.5). 없으면 4.0 만점으로 오해받습니다`,
+    korean: '이력서 본문이 한국어입니다. 미국 지원용 이력서는 영어로 작성해야 합니다',
+    noBullets: '경력·프로젝트에 불릿이 하나도 없습니다',
+    nothingToRead: '평가할 불릿이 없습니다',
+    bulletsTooLong: (n, max) => `${n}개 불릿이 너무 깁니다 (${max}자 초과)`,
+    bulletsTooShort: (n, min) => `${n}개 불릿이 너무 짧습니다 (${min}자 미만)`,
+    firstPerson: (n) => `${n}개 불릿에 1인칭 대명사(I, my, we)가 있습니다. 제거하세요`,
+    strengths: {
+      formatCompatibility: 'ATS 친화적 포맷',
+      keywordOptimization: '직무 키워드 적합도',
+      achievementQuality: '정량적 성과 서술',
+      structuralCompleteness: '필수 섹션 완비',
+      readability: '간결한 가독성',
+      grammar: '문법 정확도',
+    },
+    hasExperience: '경력·프로젝트 경험 보유',
+    addKeywords: (list) => `누락 키워드 반영: ${list}`,
+    moreKeywords: '직무 키워드를 더 반영하세요',
+    quantify: '불릿에 정량적 성과(숫자·%·규모)를 추가하세요',
+    missingSections: (list) => `누락 섹션 보완: ${list}`,
+    grammarFix: (e) => `문법 수정: ${e}`,
+  },
+  en: {
+    noName: 'No name. An ATS cannot identify the applicant',
+    badEmail: (email) => `The email address looks invalid: ${email}`,
+    noEmail: 'No email address. Recruiters need a way to reach you',
+    addPhone: 'Add a phone number or the city you live in',
+    addLinks: 'Add a LinkedIn or GitHub link',
+    empty: 'The resume is empty',
+    longish: (w) => `A little long (about ${w} words). Trim it to one page`,
+    tooLong: (w) => `Longer than one page (about ${w} words). One page is the norm for new grads`,
+    leakage: 'Remove date of birth, gender, marital status, and nationality. US resumes must leave them out (discrimination risk)',
+    bareGpa: (gpa) => `Show the GPA scale (for example ${gpa}/4.5). Without it, recruiters read it as a 4.0 scale`,
+    korean: 'The resume body is in Korean. A US application needs an English resume',
+    noBullets: 'There are no bullets under experience or projects',
+    nothingToRead: 'There are no bullets to evaluate',
+    bulletsTooLong: (n, max) => `${n} ${n === 1 ? 'bullet is' : 'bullets are'} too long (over ${max} characters)`,
+    bulletsTooShort: (n, min) => `${n} ${n === 1 ? 'bullet is' : 'bullets are'} too short (under ${min} characters)`,
+    firstPerson: (n) => `${n} ${n === 1 ? 'bullet uses' : 'bullets use'} first-person pronouns (I, my, we). Remove them`,
+    strengths: {
+      formatCompatibility: 'ATS-friendly format',
+      keywordOptimization: 'Strong role keywords',
+      achievementQuality: 'Quantified achievements',
+      structuralCompleteness: 'All core sections present',
+      readability: 'Concise, readable bullets',
+      grammar: 'Clean grammar',
+    },
+    hasExperience: 'Has experience or project work',
+    addKeywords: (list) => `Add the missing keywords: ${list}`,
+    moreKeywords: 'Work more role keywords into the resume',
+    quantify: 'Add measurable results (numbers, %, scale) to your bullets',
+    missingSections: (list) => `Fill in the missing sections: ${list}`,
+    grammarFix: (e) => `Fix grammar: ${e}`,
+  },
+};
+
+function textFor(locale: RuleLocale | undefined): RuleText {
+  return locale === 'en' ? RULE_TEXT.en : RULE_TEXT.ko;
+}
+
+/* ────────────────────────────────────────────
    규칙 기반 채점 (65점)
    ──────────────────────────────────────────── */
 
@@ -187,7 +293,8 @@ export interface RuleScores {
   readability: { score: number; maxScore: 10; issues: string[] };
 }
 
-export function scoreRules(doc: ResumeDocument): RuleScores {
+export function scoreRules(doc: ResumeDocument, locale: RuleLocale = 'ko'): RuleScores {
+  const t = textFor(locale);
   const bullets = allBullets(doc);
   const issues: string[] = [];
   const suggestions: string[] = [];
@@ -198,34 +305,34 @@ export function scoreRules(doc: ResumeDocument): RuleScores {
   let format = 0;
 
   if (doc.basics.name) format += 3;
-  else issues.push('이름이 없습니다 — ATS가 지원자를 식별하지 못합니다');
+  else issues.push(t.noName);
 
   if (EMAIL_RE.test(doc.basics.email)) {
     format += 4;
   } else if (doc.basics.email) {
-    issues.push(`이메일 형식이 올바르지 않습니다: ${doc.basics.email}`);
+    issues.push(t.badEmail(doc.basics.email));
   } else {
-    issues.push('이메일이 없습니다 — 연락 수단은 필수입니다');
+    issues.push(t.noEmail);
   }
 
   if (doc.basics.phone || doc.basics.location) format += 2;
-  else suggestions.push('전화번호 또는 거주 지역을 추가하세요');
+  else suggestions.push(t.addPhone);
 
   if (doc.basics.linkedin || doc.basics.github) format += 3;
-  else suggestions.push('LinkedIn 또는 GitHub 링크를 추가하세요');
+  else suggestions.push(t.addLinks);
 
   // 1페이지 분량 (신입·주니어 기준)
   const words = wordCount(doc);
   if (words === 0) {
-    issues.push('내용이 비어 있습니다');
+    issues.push(t.empty);
   } else if (words <= 250) {
     format += 5;
   } else if (words <= 350) {
     format += 3;
-    suggestions.push(`분량이 다소 많습니다(약 ${words} 단어) — 1페이지로 줄이세요`);
+    suggestions.push(t.longish(words));
   } else {
     format += 1;
-    issues.push(`분량이 1페이지를 넘습니다(약 ${words} 단어) — 신입은 1페이지가 표준입니다`);
+    issues.push(t.tooLong(words));
   }
 
   /* 예전에는 여기서 "표준 섹션 헤더"를 이유로 3점을 **무조건** 줬습니다.
@@ -235,7 +342,7 @@ export function scoreRules(doc: ResumeDocument): RuleScores {
   // (a) 한국 이력서 관행이 그대로 넘어왔는가 — 미국에서는 차별 이슈가 됩니다.
   const scanned = [doc.basics.summary, ...allBullets(doc)].join(' ');
   if (KOREAN_RESUME_LEAKAGE.test(scanned)) {
-    issues.push('생년월일·성별·결혼 여부·국적은 미국 이력서에서 반드시 빼야 합니다 (차별 이슈)');
+    issues.push(t.leakage);
   } else {
     format += 2;
   }
@@ -244,14 +351,14 @@ export function scoreRules(doc: ResumeDocument): RuleScores {
   //     "4.1"만 적으면 미국 채용 담당자에게는 불가능한 값으로 보입니다.
   const bareGpa = doc.education.find((e) => e.gpa && BARE_GPA.test(e.gpa));
   if (bareGpa) {
-    issues.push(`GPA에 만점을 함께 표기하세요 (예: ${bareGpa.gpa.trim()}/4.5) — 없으면 4.0 만점으로 오해받습니다`);
+    issues.push(t.bareGpa(bareGpa.gpa.trim()));
   } else {
     format += 1;
   }
 
   // (c) 이력서 본문이 영어인가 — 미국 지원용은 영어가 전제입니다.
   if (/[가-힣]/.test(achievementBullets(doc).join(' '))) {
-    issues.push('이력서 본문이 한국어입니다 — 미국 지원용 이력서는 영어로 작성해야 합니다');
+    issues.push(t.korean);
   }
 
   /* ── structuralCompleteness (15) ── */
@@ -286,7 +393,7 @@ export function scoreRules(doc: ResumeDocument): RuleScores {
   let achievement = 0;
 
   if (achieveBullets.length === 0) {
-    weakBullets.push('경력·프로젝트에 불릿이 하나도 없습니다');
+    weakBullets.push(t.noBullets);
   } else {
     const quantified = achieveBullets.filter(hasQuantity);
     const strongVerb = achieveBullets.filter((b) => isStrongVerb(firstWord(b)));
@@ -313,7 +420,7 @@ export function scoreRules(doc: ResumeDocument): RuleScores {
   let readability = 0;
 
   if (bullets.length === 0) {
-    readIssues.push('평가할 불릿이 없습니다');
+    readIssues.push(t.nothingToRead);
   } else {
     const tooLong = bullets.filter((b) => b.length > BULLET_MAX);
     // 길이 하한은 성과 불릿에만 적용합니다 — "Dean's List" 같은 학력 항목은
@@ -328,10 +435,9 @@ export function scoreRules(doc: ResumeDocument): RuleScores {
     );
     readability += scale(1 - firstPerson.length / bullets.length, 3);
 
-    if (tooLong.length > 0) readIssues.push(`${tooLong.length}개 불릿이 너무 깁니다 (${BULLET_MAX}자 초과)`);
-    if (tooShort.length > 0) readIssues.push(`${tooShort.length}개 불릿이 너무 짧습니다 (${BULLET_MIN}자 미만)`);
-    if (firstPerson.length > 0)
-      readIssues.push(`${firstPerson.length}개 불릿에 1인칭 대명사(I, my, we)가 있습니다 — 제거하세요`);
+    if (tooLong.length > 0) readIssues.push(t.bulletsTooLong(tooLong.length, BULLET_MAX));
+    if (tooShort.length > 0) readIssues.push(t.bulletsTooShort(tooShort.length, BULLET_MIN));
+    if (firstPerson.length > 0) readIssues.push(t.firstPerson(firstPerson.length));
   }
 
   return {
@@ -373,7 +479,9 @@ export function combineScores(
   rules: RuleScores,
   llm: LlmScores,
   doc: ResumeDocument,
+  locale: RuleLocale = 'ko',
 ): ATSAnalysis {
+  const t = textFor(locale);
   const sections: ATSAnalysis['sections'] = {
     formatCompatibility: rules.formatCompatibility,
     keywordOptimization: {
@@ -406,8 +514,8 @@ export function combineScores(
   return {
     overallScore,
     sections,
-    topStrengths: deriveStrengths(sections, doc),
-    criticalImprovements: deriveImprovements(sections),
+    topStrengths: deriveStrengths(sections, doc, t),
+    criticalImprovements: deriveImprovements(sections, t),
   };
 }
 
@@ -417,15 +525,8 @@ function clamp(n: number, max: number): number {
 }
 
 /** 섹션 달성률이 높은 것부터 강점으로 뽑는다 */
-function deriveStrengths(sections: ATSAnalysis['sections'], doc: ResumeDocument): string[] {
-  const labels: Record<string, string> = {
-    formatCompatibility: 'ATS 친화적 포맷',
-    keywordOptimization: '직무 키워드 적합도',
-    achievementQuality: '정량적 성과 서술',
-    structuralCompleteness: '필수 섹션 완비',
-    readability: '간결한 가독성',
-    grammar: '문법 정확도',
-  };
+function deriveStrengths(sections: ATSAnalysis['sections'], doc: ResumeDocument, t: RuleText): string[] {
+  const labels: Record<string, string> = t.strengths;
 
   const ranked = Object.entries(sections)
     .map(([key, s]) => ({ key, ratio: s.score / s.maxScore }))
@@ -435,30 +536,30 @@ function deriveStrengths(sections: ATSAnalysis['sections'], doc: ResumeDocument)
     .map((s) => labels[s.key]);
 
   if (ranked.length === 0 && doc.experience.length + doc.projects.length > 0) {
-    ranked.push('경력·프로젝트 경험 보유');
+    ranked.push(t.hasExperience);
   }
   return ranked;
 }
 
 /** 손실 점수가 큰 섹션부터 개선 과제로 뽑는다 */
-function deriveImprovements(sections: ATSAnalysis['sections']): string[] {
+function deriveImprovements(sections: ATSAnalysis['sections'], t: RuleText): string[] {
   const suggestions: Array<{ lost: number; text: string }> = [
     {
       lost: sections.keywordOptimization.maxScore - sections.keywordOptimization.score,
       text:
         sections.keywordOptimization.missing.length > 0
-          ? `누락 키워드 반영: ${sections.keywordOptimization.missing.slice(0, 5).join(', ')}`
-          : '직무 키워드를 더 반영하세요',
+          ? t.addKeywords(sections.keywordOptimization.missing.slice(0, 5).join(', '))
+          : t.moreKeywords,
     },
     {
       lost: sections.achievementQuality.maxScore - sections.achievementQuality.score,
-      text: '불릿에 정량적 성과(숫자·%·규모)를 추가하세요',
+      text: t.quantify,
     },
     {
       lost: sections.structuralCompleteness.maxScore - sections.structuralCompleteness.score,
       text:
         sections.structuralCompleteness.missing.length > 0
-          ? `누락 섹션 보완: ${sections.structuralCompleteness.missing.join(', ')}`
+          ? t.missingSections(sections.structuralCompleteness.missing.join(', '))
           : '',
     },
     {
@@ -471,7 +572,7 @@ function deriveImprovements(sections: ATSAnalysis['sections']): string[] {
     },
     {
       lost: sections.grammar.maxScore - sections.grammar.score,
-      text: sections.grammar.errors[0] ? `문법 수정: ${sections.grammar.errors[0]}` : '',
+      text: sections.grammar.errors[0] ? t.grammarFix(sections.grammar.errors[0]) : '',
     },
   ];
 

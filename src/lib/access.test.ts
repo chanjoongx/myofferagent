@@ -82,7 +82,19 @@ describe('decideAccess: visitor key (BYOK)', () => {
 
   it('uses the visitor key even while the operator key is closed', () => {
     vi.stubEnv('AGENT_ACCESS', 'closed');
-    expect(decideAccess({ apiKey: ` ${KEY} ` })).toEqual({ ok: true, grant: { keySource: 'user', apiKey: KEY } });
+    expect(decideAccess({ apiKey: ` ${KEY} ` })).toEqual({
+      ok: true,
+      grant: { keySource: 'user', apiKey: KEY, provider: 'openai' },
+    });
+  });
+
+  it('carries the provider decided by the key shape (OpenAI · Anthropic · Google)', () => {
+    vi.stubEnv('AGENT_ACCESS', 'closed');
+    const ant = 'sk-ant-api03-' + 'Ab1_-'.repeat(8);
+    const goo = 'AIza' + 'Sy9_-'.repeat(7);
+    expect(decideAccess({ apiKey: ant })).toEqual({ ok: true, grant: { keySource: 'user', apiKey: ant, provider: 'anthropic' } });
+    expect(decideAccess({ apiKey: ` ${goo}\n` })).toEqual({ ok: true, grant: { keySource: 'user', apiKey: goo, provider: 'google' } });
+    expect(decideAccess({ apiKey: KEY })).toEqual({ ok: true, grant: { keySource: 'user', apiKey: KEY, provider: 'openai' } });
   });
 
   it('prefers the visitor key over an open operator key', () => {
@@ -91,9 +103,18 @@ describe('decideAccess: visitor key (BYOK)', () => {
     expect(d.ok && d.grant.keySource).toBe('user');
   });
 
-  it('rejects keys that do not look like OpenAI keys', () => {
+  it('rejects keys that do not look like any supported provider key', () => {
     vi.stubEnv('AGENT_ACCESS', 'open');
-    for (const bad of ['sk-short', 'pk-' + 'a'.repeat(30), 'sk-' + 'a'.repeat(20) + ' b', 'sk-' + 'ㅁ'.repeat(25)]) {
+    for (const bad of [
+      'sk-short',
+      'pk-' + 'a'.repeat(30),
+      'sk-' + 'a'.repeat(20) + ' b',
+      'sk-' + 'ㅁ'.repeat(25),
+      'sk-ant-short',
+      'AIza' + 'a'.repeat(10),
+      'aiza' + 'a'.repeat(35),
+      'AIza' + 'a'.repeat(30) + '.x',
+    ]) {
       expect(denial({ apiKey: bad })).toBe('KEY_INVALID');
     }
   });

@@ -5,9 +5,11 @@ import { RESUME_BUILDER_TOOLS, getResume } from './tools/resume-tools';
 import {
   importResumeText,
   analyzeAts,
+  fetchPosting,
   reportJobs,
   reportMatch,
 } from './tools/analysis-tools';
+import { offerChoices } from './tools/interaction-tools';
 
 /**
  * 에이전트 정의
@@ -108,17 +110,29 @@ application deadlines, recruiting cycles, graduation timelines. Never assume a d
 current date.`;
 }
 
+/**
+ * 답이 몇 가지로 좁혀지는 질문은 버튼으로 묻게 합니다(`offer_choices`). 글로 물으면 사용자가 보기를
+ * 다시 타자로 치고, 그 답이 다른 말로 와서 다음 턴의 경로가 흔들립니다. 서술이 필요한 질문에는
+ * 쓰지 않게 못박습니다: "이 역할에서 뭘 했나요" 를 버튼으로 내면 사용자가 답할 길이 막힙니다.
+ */
+const CHOICES_RULE = `## Quick answers
+When your question has 2-6 natural answers (yes or no, which section to fill in next, which posting
+to pick, which tone to use), call **offer_choices** instead of listing the options in your message,
+then end your turn with one short sentence. Do not use it when you need a free-form answer
+("What did you do in this role?", "Paste the posting text"). Call it at most once per turn.`;
+
 type Instr = (rc: RunContext<AppContext>) => string;
 
-/** 지시문 함수를 만드는 헬퍼 — 공통 블록을 자동으로 덧붙입니다. */
+/** 지시문 함수를 만드는 헬퍼. 공통 블록을 자동으로 덧붙입니다. */
 function instructions(
   body: (ctx: AppContext) => string,
-  opts: { withResume?: boolean; canReadResume?: boolean } = {},
+  opts: { withResume?: boolean; canReadResume?: boolean; choices?: boolean } = {},
 ): Instr {
   return (rc) => {
     const ctx = ctxOf(rc);
     return [
       body(ctx),
+      opts.choices ? CHOICES_RULE : '',
       languageRule(ctx),
       dateRule(),
       opts.withResume ? resumeState(ctx, opts.canReadResume ?? true) : '',
@@ -135,7 +149,7 @@ function instructions(
 
 export const applicationWriterAgent = new Agent<AppContext>({
   name: 'Application Writer',
-  tools: [getResume],
+  tools: [getResume, fetchPosting, offerChoices],
   handoffs: [],
   instructions: instructions(
     () => `You are the "Application Writer" agent.
@@ -143,6 +157,8 @@ export const applicationWriterAgent = new Agent<AppContext>({
 ## Prerequisites
 You need BOTH a resume AND a specific job posting (company, role, requirements).
 If either is missing, ask for it — do not start writing. Never invent a job posting.
+If the user gives a posting URL, call **fetch_posting** with it first and write from the text it
+returns. If it fails, ask them to paste the posting text; never guess a posting from its URL.
 
 ## Your job
 First call **get_resume** (view: full) — the summary view has no bullet text, and every
@@ -165,7 +181,7 @@ If the user wants the resume tailored to this posting, describe the specific edi
 (which bullet, what to change, why). The user can apply them in the resume editor;
 if they want the edits actually applied for them, hand off to Resume Builder instead
 of walking them through manual steps. You never regenerate the whole document yourself.`,
-    { withResume: true },
+    { withResume: true, choices: true },
   ),
 });
 
@@ -175,7 +191,7 @@ of walking them through manual steps. You never regenerate the whole document yo
 
 export const matchStrategyAgent = new Agent<AppContext>({
   name: 'Match Strategy',
-  tools: [getResume, reportMatch],
+  tools: [getResume, fetchPosting, reportMatch, offerChoices],
   handoffs: [
     handoff(applicationWriterAgent, {
       toolDescriptionOverride:
@@ -195,6 +211,10 @@ explain that you need a specific posting and offer two ways forward:
 Accept any form of agreement ("네", "응 찾아줘", "yes please", "sure") — do not
 require a specific phrase. Never fabricate a posting. Never show an empty analysis.
 
+## Posting links
+If the user gives a posting URL, call **fetch_posting** with it first and analyze the text it
+returns. If it fails, ask them to paste the posting text; never guess a posting from its URL.
+
 ## Analysis — call report_match with all of it
 Before analyzing, call **get_resume** (view: full) — you need the actual bullets and
 skills to compare against the posting, not just what sections exist.
@@ -211,7 +231,7 @@ polished suggestions and may paste them straight into their resume.
 
 **You MUST call report_match.** Without it the user sees no analysis card.
 After calling it, explain the findings in prose and ask whether they want to apply.`,
-    { withResume: true },
+    { withResume: true, choices: true },
   ),
 });
 
@@ -221,7 +241,7 @@ After calling it, explain the findings in prose and ask whether they want to app
 
 export const jobScoutAgent = new Agent<AppContext>({
   name: 'Job Scout',
-  tools: [webSearchTool(), getResume, reportJobs],
+  tools: [webSearchTool(), getResume, reportJobs, offerChoices],
   handoffs: [
     handoff(matchStrategyAgent, {
       toolDescriptionOverride:
@@ -287,7 +307,7 @@ they gave (role, location, stack). Do not demand a resume first.
 ## After results
 - With a resume: offer the detailed match analysis and hand off to Match Strategy when they pick one.
 - Without a resume: offer to look deeper into a posting, or to build a resume first.`,
-    { withResume: true },
+    { withResume: true, choices: true },
   ),
 });
 
@@ -297,7 +317,7 @@ they gave (role, location, stack). Do not demand a resume first.
 
 export const resumeAnalyzerAgent = new Agent<AppContext>({
   name: 'Resume Analyzer',
-  tools: [getResume, importResumeText, analyzeAts],
+  tools: [getResume, importResumeText, analyzeAts, offerChoices],
   handoffs: [
     handoff(jobScoutAgent, {
       toolDescriptionOverride:
@@ -333,7 +353,7 @@ export const resumeAnalyzerAgent = new Agent<AppContext>({
 ## Tone
 Honest but constructive. Always pair a problem with a concrete fix.
 Cite the numbers ("18 out of 20"). Never guess at information not in the resume.`,
-    { withResume: true },
+    { withResume: true, choices: true },
   ),
 });
 
@@ -343,7 +363,7 @@ Cite the numbers ("18 out of 20"). Never guess at information not in the resume.
 
 export const resumeBuilderAgent = new Agent<AppContext>({
   name: 'Resume Builder',
-  tools: RESUME_BUILDER_TOOLS,
+  tools: [...RESUME_BUILDER_TOOLS, offerChoices],
   handoffs: [
     handoff(resumeAnalyzerAgent, {
       toolDescriptionOverride:
@@ -417,7 +437,7 @@ projects are legitimate content, and you should say so.
 The resume renders live in the panel beside the chat, and the user can edit fields
 directly there — so you do not need to print the whole resume in chat.
 When completeness is high enough, offer the ATS analysis and hand off to Resume Analyzer.`,
-    { withResume: true },
+    { withResume: true, choices: true },
   ),
 });
 

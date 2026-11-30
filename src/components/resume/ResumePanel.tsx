@@ -1,71 +1,65 @@
 'use client';
 
 /**
- * 이력서 편집 패널
+ * 이력서 편집 양식 (캔버스의 [편집] 탭 본문)
  * ------------------------------------------------------------------
  * 대화 옆에서 이력서 정본을 **실시간으로 보여주고 직접 고칠 수 있게** 합니다.
  *
  * 이전에는 이력서가 채팅 말풍선 안의 마크다운 덩어리로만 존재해서,
  * 오타 하나를 고치려 해도 에이전트에게 다시 말해야 했습니다.
  * 여기서 고친 내용은 다음 턴에 그대로 에이전트에게 전달됩니다.
+ *
+ * 머리(제목 · 탭 · 완성도)와 바닥(내보내기 · 삭제)은 2026-11-30 부터 캔버스(`workspace/Canvas.tsx`)가 갖고,
+ * 여기는 양식 본문만 그립니다. 종이 미리보기에서 항목을 누르면 캔버스가 `data-edit-target` 으로 그 항목을
+ * 찾아 첫 칸에 포커스합니다(`focusEditTarget`).
  */
 
-import { useState, useEffect, useCallback } from 'react';
-import {
-  Download,
-  FileText,
-  FileType,
-  Braces,
-  Plus,
-  Trash2,
-  ChevronDown,
-  Loader2,
-  Trash,
-  X,
-} from 'lucide-react';
+import { useState, useEffect, useId, useRef } from 'react';
+import { Plus, Trash2, ChevronDown, Lock, PenLine, Sparkles } from 'lucide-react';
 import EditableText from './EditableText';
 import AiBadge from '@/components/ui/AiBadge';
 import { useLanguage } from '@/lib/i18n-context';
-import { useToast } from '@/components/ui/Toast';
-import { exportResume, type ExportFormat } from '@/lib/resume/export';
+import { useWorkspace } from '@/components/workspace/context';
 import { scoreRules, type RuleScores } from '@/lib/resume/ats';
 import { entryPath, hasAiUnder } from '@/lib/resume/provenance';
 import { isEmptyResume, type ResumeDocument, type ListSection, type CompletenessResult } from '@/lib/resume/schema';
+import type { BulletSection } from '@/lib/types';
 
 interface ResumePanelProps {
   doc: ResumeDocument;
-  /** 이력서를 비우고 localStorage에서도 삭제 */
-  reset: () => void;
   completeness: CompletenessResult;
   setBasicsField: (field: keyof ResumeDocument['basics'], value: string) => void;
   patch: (partial: Partial<ResumeDocument>) => void;
   upsertItem: (section: ListSection, item: Record<string, unknown>) => void;
   removeItem: (section: ListSection, id: string) => void;
-  /** 폰 서랍으로 열렸을 때만. 머리줄에 닫기 단추를 둡니다(제목을 두 번 보이지 않게) */
-  onClose?: () => void;
   /** 에이전트가 쓴 칸의 경로 (`lib/resume/provenance.ts`). 패널 표시와 내보내기 메타데이터에 씁니다 */
   aiFields: ReadonlySet<string>;
+  /** 항목의 AI 작업(다듬기 · 초안)을 보낸 뒤. 폰에서는 캔버스를 닫아 진행 목록이 보이게 합니다 */
+  onTaskStarted?: () => void;
 }
 
 /* ────────────────────────────────────────────
-   완성도 게이지
+   편집 칸 찾기 (종이에서 항목을 눌렀을 때)
    ──────────────────────────────────────────── */
 
-function CompletenessBar({ percent }: { percent: number }) {
-  const tone =
-    percent >= 80 ? 'bg-accent' : percent >= 50 ? 'bg-yellow-400 light:bg-yellow-600' : 'bg-orange-400 light:bg-orange-600';
+/** 종이의 항목(`PaperSection` · id)을 양식의 `data-edit-target` 값으로 */
+export function editTargetKey(section: string, id: string): string {
+  return `${section}:${id}`;
+}
 
-  return (
-    <div className="flex items-center gap-2">
-      <div className="h-1.5 w-16 overflow-hidden rounded-full bg-surface-border">
-        <div
-          className={`h-full rounded-full transition-all duration-500 ${tone}`}
-          style={{ width: `${percent}%` }}
-        />
-      </div>
-      <span className="font-mono text-[11px] tabular-nums text-text-secondary">{percent}%</span>
-    </div>
-  );
+/**
+ * 양식에서 그 항목을 찾아 가운데로 스크롤하고 첫 칸에 포커스합니다. 못 찾으면(예: 기술의 Other 줄이
+ * 비어 양식에 없음) 같은 섹션의 첫 칸으로 갑니다. 찾았으면 true.
+ */
+export function focusEditTarget(root: HTMLElement | null, section: string, id: string): boolean {
+  if (!root) return false;
+  const exact = root.querySelector<HTMLElement>(`[data-edit-target="${CSS.escape(editTargetKey(section, id))}"]`);
+  const box = exact ?? root.querySelector<HTMLElement>(`[data-edit-target^="${CSS.escape(`${section}:`)}"]`);
+  const field = box?.querySelector<HTMLElement>('input, textarea');
+  if (!box || !field) return false;
+  box.scrollIntoView({ block: 'center' });
+  field.focus({ preventScroll: true });
+  return true;
 }
 
 /* ────────────────────────────────────────────
@@ -89,14 +83,14 @@ function Section({
   return (
     <section className="space-y-2">
       <div className="flex items-center justify-between border-b border-surface-border pb-1">
-        <h3 className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.12em] text-text-secondary">
+        <h3 className="inline-flex items-center gap-1.5 text-[12px] font-semibold uppercase tracking-[0.12em] text-text-secondary">
           {title}
           {badge}
         </h3>
         {onAdd && (
           <button
             onClick={onAdd}
-            className="-my-1 inline-flex min-h-6 min-w-6 items-center justify-center gap-1 rounded-md px-1.5 text-[11px] text-text-secondary transition-colors hover:bg-accent/10 hover:text-accent"
+            className="-my-1 inline-flex min-h-6 min-w-6 items-center justify-center gap-1 rounded-md px-1.5 text-[12px] text-text-secondary transition-colors hover:bg-accent/10 hover:text-accent pointer-coarse:min-h-11 pointer-coarse:min-w-11"
             aria-label={addLabel}
           >
             <Plus className="h-3 w-3" />
@@ -108,21 +102,26 @@ function Section({
   );
 }
 
-/** 항목 카드 — 삭제 버튼 포함 */
+/** 항목 카드: 삭제 버튼 포함. `target` 은 종이에서 이 항목을 눌렀을 때 찾는 값 */
 function EntryCard({
   onRemove,
   removeLabel,
+  target,
   ai = false,
   children,
 }: {
   onRemove: () => void;
   removeLabel: string;
+  target: string;
   /** 에이전트가 쓴 칸이 하나라도 있으면 삭제 단추 왼쪽에 "AI" 표시 (첫 칸은 pr-14 로 자리를 비움) */
   ai?: boolean;
   children: React.ReactNode;
 }) {
   return (
-    <div className="group relative rounded-lg border border-transparent p-2 transition-colors hover:border-surface-border hover:bg-surface/30">
+    <div
+      data-edit-target={target}
+      className="group relative scroll-my-6 rounded-lg border border-transparent p-2 transition-colors hover:border-surface-border hover:bg-surface/30 focus-within:border-surface-border"
+    >
       {ai && <AiBadge compact className="absolute right-7 top-[9px]" />}
       <button
         onClick={onRemove}
@@ -132,6 +131,130 @@ function EntryCard({
         <Trash2 className="h-3 w-3" />
       </button>
       {children}
+    </div>
+  );
+}
+
+/* ────────────────────────────────────────────
+   항목마다 AI 단추: 다듬기 · 초안 쓰기
+   ────────────────────────────────────────────
+ * 서버 작업(`improve_bullets` · `draft_bullets`)을 바로 보냅니다. 결과는 진행 목록의 불릿 대안 카드
+ * (`BulletSuggestionsCard`)가 그리고, 거기서 고른 것만 이 항목에 들어갑니다. AI 가 잠겨 있으면 끄고
+ * 까닭을 title 과 보이는 글로 둘 다 알립니다(마우스가 없는 화면에서는 title 이 안 보이므로). */
+
+const NOTES_MAX = 4_000;
+
+const aiBtn =
+  'inline-flex min-h-8 items-center gap-1.5 rounded-full border border-surface-border px-2.5 text-[12px] text-text-secondary transition-colors hover:border-accent/50 hover:text-accent disabled:cursor-not-allowed disabled:opacity-45 disabled:hover:border-surface-border disabled:hover:text-text-secondary pointer-coarse:min-h-11 pointer-coarse:px-3';
+
+function EntryAiActions({
+  section,
+  id,
+  hasBullets,
+  onStarted,
+}: {
+  section: BulletSection;
+  id: string;
+  hasBullets: boolean;
+  onStarted?: () => void;
+}) {
+  const { t, locale } = useLanguage();
+  const ws = useWorkspace();
+  const [drafting, setDrafting] = useState(false);
+  const [notes, setNotes] = useState('');
+  const notesId = useId();
+  const boxId = `${notesId}-box`;
+  const boxRef = useRef<HTMLDivElement>(null);
+  const locked = ws.aiLocked;
+
+  // 메모 칸을 열면 [초안 받기] 까지 보이게 스크롤하고 바로 칠 수 있게 포커스합니다
+  useEffect(() => {
+    if (!drafting) return;
+    boxRef.current?.scrollIntoView({ block: 'nearest' });
+    boxRef.current?.querySelector('textarea')?.focus({ preventScroll: true });
+  }, [drafting]);
+  const lockedTitle = locked ? t('launch.locked') : undefined;
+
+  const improve = () => {
+    if (ws.runTask({ kind: 'improve_bullets', section, id })) onStarted?.();
+  };
+  const draft = () => {
+    const text = notes.trim();
+    if (!text) return;
+    if (ws.runTask({ kind: 'draft_bullets', section, id, notes: text })) {
+      setNotes('');
+      setDrafting(false);
+      onStarted?.();
+    }
+  };
+
+  return (
+    <div className="mt-2 space-y-2" data-entry-ai="">
+      <div className="flex flex-wrap items-center gap-1.5">
+        <button
+          type="button"
+          onClick={improve}
+          disabled={locked || ws.busy || !hasBullets}
+          title={lockedTitle ?? (hasBullets ? t('resume.ai.improveHint') : t('resume.ai.improveEmpty'))}
+          className={aiBtn}
+        >
+          {locked ? <Lock className="h-3 w-3" aria-hidden /> : <Sparkles className="h-3 w-3" aria-hidden />}
+          {t('resume.ai.improve')}
+        </button>
+        <button
+          type="button"
+          onClick={() => setDrafting((v) => !v)}
+          disabled={locked}
+          aria-expanded={drafting && !locked}
+          aria-controls={boxId}
+          title={lockedTitle ?? t('resume.ai.draftHint')}
+          className={aiBtn}
+        >
+          {locked ? <Lock className="h-3 w-3" aria-hidden /> : <PenLine className="h-3 w-3" aria-hidden />}
+          {t('resume.ai.draft')}
+        </button>
+        {locked && <span className="text-[12px] text-text-secondary">{t('launch.locked')}</span>}
+      </div>
+      {drafting && !locked && (
+        <div id={boxId} ref={boxRef} className="scroll-my-3 space-y-2 rounded-xl border border-surface-border bg-surface/60 p-2.5">
+          <label htmlFor={notesId} className="block text-[12px] leading-snug text-text-secondary">
+            {t('resume.ai.notesLabel')}
+          </label>
+          <textarea
+            id={notesId}
+            name="draft-notes"
+            value={notes}
+            maxLength={NOTES_MAX}
+            rows={4}
+            onChange={(e) => setNotes(e.target.value)}
+            placeholder={t('resume.ai.notesPlaceholder')}
+            className="custom-scrollbar w-full resize-y rounded-lg border border-surface-border bg-surface px-2.5 py-2 text-base leading-snug text-text-primary outline-none transition-colors placeholder:text-text-secondary focus:border-accent/50 focus:ring-1 focus:ring-accent/20 sm:text-[13px]"
+          />
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-[12px] tabular-nums text-text-secondary">
+              {notes.length.toLocaleString(locale === 'ko' ? 'ko-KR' : 'en-US')} / {NOTES_MAX.toLocaleString('en-US')}
+            </span>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setDrafting(false)}
+                className="inline-flex min-h-8 items-center rounded-full px-3 text-[12px] text-text-secondary transition-colors hover:text-text-primary pointer-coarse:min-h-11"
+              >
+                {t('resume.ai.cancel')}
+              </button>
+              <button
+                type="button"
+                onClick={draft}
+                disabled={ws.busy || !notes.trim()}
+                className="inline-flex min-h-8 items-center gap-1.5 rounded-full bg-accent px-3.5 text-[12px] font-semibold text-surface transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:brightness-100 pointer-coarse:min-h-11"
+              >
+                <PenLine className="h-3 w-3" aria-hidden />
+                {t('resume.ai.getDraft')}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -157,7 +280,7 @@ function BulletEditor({
     <div className="mt-1 space-y-0.5">
       {bullets.map((b, i) => (
         <div key={i} className="flex items-start gap-1.5">
-          <span aria-hidden className="mt-[7px] text-[10px] text-text-secondary/50">
+          <span aria-hidden className="mt-1 text-[12px] leading-4 text-text-secondary">
             •
           </span>
           <EditableText
@@ -179,7 +302,7 @@ function BulletEditor({
       ))}
       <button
         onClick={() => onChange([...bullets, ''])}
-        className="ml-3 inline-flex items-center gap-1 text-[11px] text-text-secondary/60 transition-colors hover:text-accent"
+        className="ml-3 inline-flex items-center gap-1 text-[12px] text-text-secondary transition-colors hover:text-accent"
       >
         <Plus className="h-2.5 w-2.5" />
         {t('resume.addBullet')}
@@ -192,7 +315,7 @@ function BulletEditor({
  * 쉼표 구분 목록의 로컬 초안 상태.
  *
  * EditableText는 완전 제어 컴포넌트라, 정규화한 값(split/trim/filter/join)을 매
- * 입력마다 되돌려 주면 **방금 친 쉼표·공백이 즉시 지워집니다** — "Java, Python"이나
+ * 입력마다 되돌려 주면 **방금 친 쉼표·공백이 즉시 지워집니다**. "Java, Python"이나
  * "Visual Studio"를 한 글자씩 칠 수가 없었습니다. 그래서 표시는 사용자의 원문
  * 초안으로 하고, 정규화한 배열은 부모에 그때그때 커밋합니다. 외부에서 값이 바뀌면
  * (에이전트 패치 등) 정규화 결과가 달라진 경우에만 초안을 따라 맞춥니다.
@@ -203,7 +326,7 @@ function useCsvDraft(values: string[], onChange: (next: string[]) => void) {
   useEffect(() => {
     const normalized = draft.split(',').map((s) => s.trim()).filter(Boolean).join(', ');
     if (normalized !== canonical) setDraft(canonical);
-    // draft는 의도적으로 의존성에서 제외 — 넣으면 편집 중 초안을 매번 덮어씁니다.
+    // draft는 의도적으로 의존성에서 제외. 넣으면 편집 중 초안을 매번 덮어씁니다.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [canonical]);
   const onDraftChange = (v: string) => {
@@ -218,16 +341,18 @@ function CsvField({
   label,
   values,
   onChange,
+  target,
   ai = false,
 }: {
   label: string;
   values: string[];
   onChange: (next: string[]) => void;
+  target: string;
   ai?: boolean;
 }) {
   const { draft, onDraftChange } = useCsvDraft(values, onChange);
   return (
-    <div className="flex gap-2 text-[12px]">
+    <div className="flex gap-2 text-[12px]" data-edit-target={target}>
       <span className="w-20 shrink-0 pt-1 text-text-secondary">{label}</span>
       <EditableText
         value={draft}
@@ -241,7 +366,7 @@ function CsvField({
   );
 }
 
-/** 프로젝트 tech 필드 — CsvField와 같은 초안 로직, 라벨 없이 그리드 칸에 들어갑니다. */
+/** 프로젝트 tech 필드: CsvField와 같은 초안 로직, 라벨 없이 그리드 칸에 들어갑니다. */
 function TechField({
   values,
   onChange,
@@ -271,7 +396,8 @@ function TechField({
    ────────────────────────────────────────────
  * `lib/resume/ats.ts` 의 scoreRules 를 브라우저에서 바로 돌립니다. analyze_ats 가 쓰는 것과 같은 함수라
  * 에이전트의 ATS 카드와 이 네 점수는 같습니다. 운영자 키가 닫혀 있고 방문자 키가 없어도 보입니다.
- * 항목별 지적 문구(issues)는 한국어로만 있어 여기서는 점수만 보여 줍니다. */
+ * 지적 문구는 화면 언어로 냅니다(scoreRules 의 locale, 2026-11-30 영어 문구가 생김). 문구가 없는 블록은
+ * 그리지 않습니다. */
 
 const RULE_SECTIONS: Array<[keyof RuleScores, string]> = [
   ['formatCompatibility', 'ats.formatCompatibility'],
@@ -280,15 +406,78 @@ const RULE_SECTIONS: Array<[keyof RuleScores, string]> = [
   ['readability', 'ats.readability'],
 ];
 const RULE_MAX = 65;
+const WEAK_SHOWN = 3;
+
+/** scoreRules 의 빠진 섹션 이름(언어와 상관없이 영어 키) → 화면 문구 키 */
+const MISSING_LABEL: Record<string, string> = {
+  Contact: 'resume.field.contact',
+  Education: 'resume.field.education',
+  'Experience/Projects': 'resume.field.experienceOrProjects',
+  Skills: 'resume.field.skills',
+  'Target role': 'resume.field.targetRole',
+};
+
+type NoteTone = 'issue' | 'tip';
+
+function RuleNotes({ title, items, tone, quote = false }: { title: string; items: string[]; tone: NoteTone; quote?: boolean }) {
+  if (items.length === 0) return null;
+  return (
+    <div className="mt-1.5">
+      <p className="text-[12px] font-medium text-text-primary">{title}</p>
+      <ul className="mt-0.5 space-y-0.5">
+        {items.map((text, i) => (
+          <li key={i} className="flex gap-1.5 text-[12px] leading-snug text-text-secondary">
+            <span
+              aria-hidden
+              className={`mt-[6px] h-1 w-1 shrink-0 rounded-full ${
+                tone === 'issue' ? 'bg-orange-400 light:bg-orange-600' : 'bg-text-secondary'
+              }`}
+            />
+            <span className={`min-w-0 break-words ${quote ? 'italic' : ''}`}>{quote ? `"${text}"` : text}</span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
 
 function RuleCheck({ doc }: { doc: ResumeDocument }) {
-  const { t } = useLanguage();
-  const rules = scoreRules(doc);
+  const { t, locale } = useLanguage();
+  const rules = scoreRules(doc, locale);
   const total = Math.round(RULE_SECTIONS.reduce((n, [key]) => n + rules[key].score, 0) * 10) / 10;
+  const missing = rules.structuralCompleteness.missing.map((m) => (MISSING_LABEL[m] ? t(MISSING_LABEL[m]) : m));
+
+  const notes: Record<keyof RuleScores, React.ReactNode> = {
+    formatCompatibility: (
+      <>
+        <RuleNotes title={t('ats.rules.issues')} items={rules.formatCompatibility.issues} tone="issue" />
+        <RuleNotes title={t('ats.rules.suggestions')} items={rules.formatCompatibility.suggestions} tone="tip" />
+      </>
+    ),
+    structuralCompleteness:
+      missing.length > 0 ? (
+        <p className="mt-1.5 text-[12px] leading-snug text-text-secondary">
+          <span className="font-medium text-text-primary">{t('ats.rules.missing')}</span> {missing.join(', ')}
+        </p>
+      ) : null,
+    // 불릿이 하나도 없을 때는 불릿이 아니라 안내 문장 하나가 들어 있어 따옴표를 붙이지 않습니다.
+    // 막 더한 빈 불릿("")은 보여 줄 글이 없어 뺍니다
+    achievementQuality: hasBullets(doc) ? (
+      <RuleNotes
+        title={t('ats.rules.weak')}
+        items={rules.achievementQuality.weakBullets.filter((b) => b.trim()).slice(0, WEAK_SHOWN)}
+        tone="issue"
+        quote
+      />
+    ) : (
+      <RuleNotes title={t('ats.rules.weak')} items={rules.achievementQuality.weakBullets} tone="issue" />
+    ),
+    readability: <RuleNotes title={t('ats.rules.issues')} items={rules.readability.issues} tone="issue" />,
+  };
 
   return (
-    <details className="group rounded-lg border border-surface-border bg-surface/40 px-2.5 py-1.5">
-      <summary className="flex min-h-6 cursor-pointer list-none items-center justify-between gap-2 text-[11px] font-medium text-text-secondary [&::-webkit-details-marker]:hidden">
+    <details className="group rounded-lg border border-surface-border bg-surface/40 px-2.5 py-1.5" data-rule-check="">
+      <summary className="flex min-h-6 cursor-pointer list-none items-center justify-between gap-2 text-[12px] font-medium text-text-secondary pointer-coarse:min-h-11 [&::-webkit-details-marker]:hidden">
         <span className="inline-flex items-center gap-1.5">
           <ChevronDown className="h-3 w-3 -rotate-90 transition-transform group-open:rotate-0" aria-hidden />
           {t('ats.rules.title')}
@@ -297,12 +486,12 @@ function RuleCheck({ doc }: { doc: ResumeDocument }) {
           {total} / {RULE_MAX}
         </span>
       </summary>
-      <div className="mt-2 space-y-2">
+      <div className="mt-2 space-y-3 pb-1">
         {RULE_SECTIONS.map(([key, label]) => {
           const s = rules[key];
           return (
             <div key={key}>
-              <div className="mb-0.5 flex justify-between gap-2 text-[11px] text-text-secondary">
+              <div className="mb-0.5 flex justify-between gap-2 text-[12px] text-text-secondary">
                 <span>{t(label)}</span>
                 <span className="font-mono tabular-nums">
                   {s.score}/{s.maxScore}
@@ -314,399 +503,362 @@ function RuleCheck({ doc }: { doc: ResumeDocument }) {
                   style={{ width: `${Math.round((s.score / s.maxScore) * 100)}%` }}
                 />
               </div>
+              {notes[key]}
             </div>
           );
         })}
-        <p className="text-[10px] leading-snug text-text-secondary">{t('ats.rules.hint')}</p>
+        <p className="text-[12px] leading-snug text-text-secondary">{t('ats.rules.hint')}</p>
       </div>
     </details>
   );
 }
 
-/* ────────────────────────────────────────────
-   메인 패널
-   ──────────────────────────────────────────── */
+/** 경력 · 프로젝트에 불릿이 하나라도 있는가(없으면 scoreRules 의 약한 불릿 칸에 안내 문장이 들어감) */
+function hasBullets(doc: ResumeDocument): boolean {
+  return doc.experience.some((x) => x.bullets.length > 0) || doc.projects.some((p) => p.bullets.length > 0);
+}
 
-const EXPORT_BUTTONS: Array<{ format: ExportFormat; icon: typeof Download; label: string }> = [
-  { format: 'pdf', icon: FileText, label: 'PDF' },
-  { format: 'docx', icon: FileType, label: 'DOCX' },
-  { format: 'md', icon: Download, label: 'MD' },
-  { format: 'json', icon: Braces, label: 'JSON' },
-];
+/* ────────────────────────────────────────────
+   양식 본문
+   ──────────────────────────────────────────── */
 
 export default function ResumePanel({
   doc,
-  reset,
   completeness,
   setBasicsField,
   patch,
   upsertItem,
   removeItem,
-  onClose,
   aiFields,
+  onTaskStarted,
 }: ResumePanelProps) {
   const { t } = useLanguage();
-  const { toast } = useToast();
-  const [busy, setBusy] = useState<ExportFormat | null>(null);
   /** 이 칸 · 이 항목을 에이전트가 썼는가 */
   const aiAt = (section: ListSection, id: string, field: string) => aiFields.has(entryPath(section, id, field));
   const aiEntry = (section: ListSection, id: string) => hasAiUnder(aiFields, entryPath(section, id));
   const basicsAi = hasAiUnder(aiFields, 'basics.');
 
-  const handleExport = useCallback(
-    async (format: ExportFormat) => {
-      if (!completeness.isExportable) {
-        toast(t('resume.exportBlocked'), 'error');
-        return;
-      }
-      setBusy(format);
-      try {
-        await exportResume(doc, format, { aiFields });
-      } catch (err) {
-        console.error('[export]', err);
-        toast(t('resume.exportFailed'), 'error');
-      } finally {
-        setBusy(null);
-      }
-    },
-    [doc, aiFields, completeness.isExportable, toast, t],
-  );
+  /* 요약 · 기타 기술 칸은 값이 있을 때만 보입니다(미국 신입 이력서는 보통 요약을 쓰지 않음). 가져온 이력서에
+   * 요약이 있으면 고치거나 지울 수 있어야 해서 두고, 지우는 도중에 칸이 사라지지 않게 한 번 보이면 남깁니다 */
+  const [showSummary, setShowSummary] = useState(false);
+  if (doc.basics.summary && !showSummary) setShowSummary(true);
+  const [showOther, setShowOther] = useState(false);
+  if (doc.skills.other.length > 0 && !showOther) setShowOther(true);
+
+  const skillRows: Array<['languages' | 'frameworks' | 'tools' | 'other', string]> = [
+    ['languages', t('resume.skills.languages')],
+    ['frameworks', t('resume.skills.frameworks')],
+    ['tools', t('resume.skills.tools')],
+  ];
+  if (showOther) skillRows.push(['other', t('resume.skills.other')]);
 
   return (
-    <div className="flex h-full flex-col">
-      {/* ── 헤더 ── */}
-      <div className="flex shrink-0 items-center justify-between border-b border-surface-border px-4 py-3">
-        <h2 className="text-sm font-semibold">{t('resume.title')}</h2>
-        <div className="flex items-center gap-2">
-          <CompletenessBar percent={completeness.percent} />
-          {onClose && (
-            <button
-              onClick={onClose}
-              className="-my-1.5 -mr-1.5 rounded-lg p-1.5 text-text-secondary hover:bg-surface-elevated md:hidden"
-              aria-label={t('resume.hide')}
-            >
-              <X className="h-4 w-4" />
-            </button>
-          )}
+    <div className="custom-scrollbar h-full space-y-5 overflow-y-auto overscroll-contain px-4 py-4">
+      {/* 규칙 점검: 빈 이력서에는 보이지 않습니다 */}
+      {!isEmptyResume(doc) && <RuleCheck doc={doc} />}
+
+      {/* 인적사항 */}
+      <div className="relative space-y-1" data-edit-target={editTargetKey('basics', 'basics')}>
+        {basicsAi && <AiBadge compact className="absolute right-0 top-2" />}
+        <EditableText
+          value={doc.basics.name}
+          onChange={(v) => setBasicsField('name', v)}
+          placeholder={t('resume.field.name')}
+          ariaLabel={t('resume.field.name')}
+          className={`text-lg font-bold ${basicsAi ? 'pr-8' : ''}`}
+          ai={aiFields.has('basics.name')}
+        />
+        <div className="grid grid-cols-2 gap-x-2 gap-y-0.5 text-[12px] text-text-secondary">
+          {(
+            [
+              ['email', t('resume.field.email')],
+              ['phone', t('resume.field.phone')],
+              ['location', t('resume.field.location')],
+              ['linkedin', 'LinkedIn'],
+              ['github', 'GitHub'],
+              ['website', t('resume.field.website')],
+            ] as const
+          ).map(([field, label]) => (
+            <EditableText
+              key={field}
+              value={doc.basics[field]}
+              onChange={(v) => setBasicsField(field, v)}
+              placeholder={label}
+              ariaLabel={label}
+              className="text-[12px]"
+              ai={aiFields.has(`basics.${field}`)}
+            />
+          ))}
         </div>
       </div>
 
-      {/* ── 본문 ── */}
-      <div className="custom-scrollbar min-h-0 flex-1 space-y-5 overflow-y-auto px-4 py-4">
-        {/* 규칙 점검: 빈 이력서에는 보이지 않습니다 */}
-        {!isEmptyResume(doc) && <RuleCheck doc={doc} />}
-
-        {/* 인적사항 */}
-        <div className="relative space-y-1">
-          {basicsAi && <AiBadge compact className="absolute right-0 top-2" />}
+      {/* 요약 (값이 있을 때만) */}
+      {showSummary && (
+        <div className="flex gap-2 text-[12px]" data-edit-target={editTargetKey('basics', 'summary')}>
+          <span className="w-20 shrink-0 pt-1 text-text-secondary">{t('resume.field.summary')}</span>
           <EditableText
-            value={doc.basics.name}
-            onChange={(v) => setBasicsField('name', v)}
-            placeholder={t('resume.field.name')}
-            ariaLabel={t('resume.field.name')}
-            className={`text-lg font-bold ${basicsAi ? 'pr-8' : ''}`}
-            ai={aiFields.has('basics.name')}
+            value={doc.basics.summary}
+            onChange={(v) => setBasicsField('summary', v)}
+            multiline
+            ariaLabel={t('resume.field.summary')}
+            className="text-[12px] leading-snug"
+            ai={aiFields.has('basics.summary')}
           />
-          <div className="grid grid-cols-2 gap-x-2 gap-y-0.5 text-[12px] text-text-secondary">
-            {(
-              [
-                ['email', t('resume.field.email')],
-                ['phone', t('resume.field.phone')],
-                ['location', t('resume.field.location')],
-                ['linkedin', 'LinkedIn'],
-                ['github', 'GitHub'],
-                ['website', t('resume.field.website')],
-              ] as const
-            ).map(([field, label]) => (
+        </div>
+      )}
+
+      {/* 목표 직무 */}
+      <div className="flex items-center gap-2 rounded-lg border border-accent/20 bg-accent/5 px-2.5 py-1.5">
+        <span className="shrink-0 text-[12px] font-medium text-accent">{t('resume.field.targetRole')}</span>
+        <EditableText
+          value={doc.targetRole}
+          onChange={(v) => patch({ targetRole: v })}
+          placeholder={t('resume.targetRolePlaceholder')}
+          ariaLabel={t('resume.field.targetRole')}
+          className="text-[12px]"
+          ai={aiFields.has('targetRole')}
+        />
+        {aiFields.has('targetRole') && <AiBadge compact />}
+      </div>
+
+      {/* 학력 */}
+      <Section
+        title={t('resume.section.education')}
+        onAdd={() => upsertItem('education', { school: '' })}
+        addLabel={t('resume.addEntry')}
+      >
+        {doc.education.map((e) => (
+          <EntryCard
+            key={e.id}
+            target={editTargetKey('education', e.id)}
+            onRemove={() => removeItem('education', e.id)}
+            removeLabel={t('resume.removeEntry')}
+            ai={aiEntry('education', e.id)}
+          >
+            <EditableText
+              value={e.school}
+              onChange={(v) => upsertItem('education', { id: e.id, school: v })}
+              ai={aiAt('education', e.id, 'school')}
+              placeholder={t('resume.field.school')}
+              ariaLabel={t('resume.field.school')}
+              className={`${aiEntry('education', e.id) ? 'pr-14' : 'pr-6'} text-[13px] font-semibold`}
+            />
+            <div className="grid grid-cols-2 gap-x-2 text-[12px] text-text-secondary">
               <EditableText
-                key={field}
-                value={doc.basics[field]}
-                onChange={(v) => setBasicsField(field, v)}
-                placeholder={label}
-                ariaLabel={label}
+                value={e.degree}
+                onChange={(v) => upsertItem('education', { id: e.id, degree: v })}
+                ai={aiAt('education', e.id, 'degree')}
+                placeholder={t('resume.field.degree')}
+                ariaLabel={t('resume.field.degree')}
                 className="text-[12px]"
-                ai={aiFields.has(`basics.${field}`)}
               />
-            ))}
-          </div>
+              <EditableText
+                value={e.major}
+                onChange={(v) => upsertItem('education', { id: e.id, major: v })}
+                ai={aiAt('education', e.id, 'major')}
+                placeholder={t('resume.field.major')}
+                ariaLabel={t('resume.field.major')}
+                className="text-[12px]"
+              />
+              <EditableText
+                value={e.startDate}
+                onChange={(v) => upsertItem('education', { id: e.id, startDate: v })}
+                ai={aiAt('education', e.id, 'startDate')}
+                placeholder={t('resume.field.startDate')}
+                ariaLabel={t('resume.field.startDate')}
+                className="text-[12px]"
+              />
+              <EditableText
+                value={e.endDate}
+                onChange={(v) => upsertItem('education', { id: e.id, endDate: v })}
+                ai={aiAt('education', e.id, 'endDate')}
+                placeholder={t('resume.field.endDate')}
+                ariaLabel={t('resume.field.endDate')}
+                className="text-[12px]"
+              />
+              <EditableText
+                value={e.gpa}
+                onChange={(v) => upsertItem('education', { id: e.id, gpa: v })}
+                ai={aiAt('education', e.id, 'gpa')}
+                placeholder="GPA"
+                ariaLabel="GPA"
+                className="text-[12px]"
+              />
+            </div>
+          </EntryCard>
+        ))}
+      </Section>
+
+      {/* 경력 */}
+      <Section
+        title={t('resume.section.experience')}
+        onAdd={() => upsertItem('experience', { company: '' })}
+        addLabel={t('resume.addEntry')}
+      >
+        {doc.experience.map((x) => (
+          <EntryCard
+            key={x.id}
+            target={editTargetKey('experience', x.id)}
+            onRemove={() => removeItem('experience', x.id)}
+            removeLabel={t('resume.removeEntry')}
+            ai={aiEntry('experience', x.id)}
+          >
+            <EditableText
+              value={x.title}
+              onChange={(v) => upsertItem('experience', { id: x.id, title: v })}
+              ai={aiAt('experience', x.id, 'title')}
+              placeholder={t('resume.field.title')}
+              ariaLabel={t('resume.field.title')}
+              className={`${aiEntry('experience', x.id) ? 'pr-14' : 'pr-6'} text-[13px] font-semibold`}
+            />
+            <div className="grid grid-cols-2 gap-x-2 text-[12px] text-text-secondary">
+              <EditableText
+                value={x.company}
+                onChange={(v) => upsertItem('experience', { id: x.id, company: v })}
+                ai={aiAt('experience', x.id, 'company')}
+                placeholder={t('resume.field.company')}
+                ariaLabel={t('resume.field.company')}
+                className="text-[12px]"
+              />
+              <EditableText
+                value={x.location}
+                onChange={(v) => upsertItem('experience', { id: x.id, location: v })}
+                ai={aiAt('experience', x.id, 'location')}
+                placeholder={t('resume.field.location')}
+                ariaLabel={t('resume.field.location')}
+                className="text-[12px]"
+              />
+              <EditableText
+                value={x.startDate}
+                onChange={(v) => upsertItem('experience', { id: x.id, startDate: v })}
+                ai={aiAt('experience', x.id, 'startDate')}
+                placeholder={t('resume.field.startDate')}
+                ariaLabel={t('resume.field.startDate')}
+                className="text-[12px]"
+              />
+              {/* 재직 중이면 값이 아니라 placeholder로 "현재"를 보여줍니다.
+                  값으로 넣으면 첫 타건에 번역된 단어가 endDate에 저장됐습니다. */}
+              <EditableText
+                value={x.current ? '' : x.endDate}
+                onChange={(v) => upsertItem('experience', { id: x.id, endDate: v, current: false })}
+                ai={aiAt('experience', x.id, 'endDate')}
+                placeholder={x.current ? t('resume.present') : t('resume.field.endDate')}
+                ariaLabel={t('resume.field.endDate')}
+                className="text-[12px]"
+              />
+            </div>
+            <BulletEditor
+              bullets={x.bullets}
+              onChange={(next) => upsertItem('experience', { id: x.id, bullets: next })}
+              label={t('resume.bullet')}
+              ai={aiAt('experience', x.id, 'bullets')}
+            />
+            <EntryAiActions
+              section="experience"
+              id={x.id}
+              hasBullets={x.bullets.some((b) => b.trim())}
+              onStarted={onTaskStarted}
+            />
+          </EntryCard>
+        ))}
+      </Section>
+
+      {/* 프로젝트 */}
+      <Section
+        title={t('resume.section.projects')}
+        onAdd={() => upsertItem('projects', { name: '' })}
+        addLabel={t('resume.addEntry')}
+      >
+        {doc.projects.map((p) => (
+          <EntryCard
+            key={p.id}
+            target={editTargetKey('projects', p.id)}
+            onRemove={() => removeItem('projects', p.id)}
+            removeLabel={t('resume.removeEntry')}
+            ai={aiEntry('projects', p.id)}
+          >
+            <EditableText
+              value={p.name}
+              onChange={(v) => upsertItem('projects', { id: p.id, name: v })}
+              ai={aiAt('projects', p.id, 'name')}
+              placeholder={t('resume.field.projectName')}
+              ariaLabel={t('resume.field.projectName')}
+              className={`${aiEntry('projects', p.id) ? 'pr-14' : 'pr-6'} text-[13px] font-semibold`}
+            />
+            <div className="grid grid-cols-2 gap-x-2 text-[12px] text-text-secondary">
+              <TechField
+                values={p.tech}
+                onChange={(next) => upsertItem('projects', { id: p.id, tech: next })}
+                label={t('resume.field.tech')}
+                ai={aiAt('projects', p.id, 'tech')}
+              />
+              <EditableText
+                value={p.url}
+                onChange={(v) => upsertItem('projects', { id: p.id, url: v })}
+                ai={aiAt('projects', p.id, 'url')}
+                placeholder="URL"
+                ariaLabel="URL"
+                className="text-[12px]"
+              />
+            </div>
+            <BulletEditor
+              bullets={p.bullets}
+              onChange={(next) => upsertItem('projects', { id: p.id, bullets: next })}
+              label={t('resume.bullet')}
+              ai={aiAt('projects', p.id, 'bullets')}
+            />
+            <EntryAiActions
+              section="projects"
+              id={p.id}
+              hasBullets={p.bullets.some((b) => b.trim())}
+              onStarted={onTaskStarted}
+            />
+          </EntryCard>
+        ))}
+      </Section>
+
+      {/* 스킬 */}
+      <Section
+        title={t('resume.section.skills')}
+        badge={hasAiUnder(aiFields, 'skills.') ? <AiBadge compact /> : null}
+      >
+        <div className="space-y-1">
+          {skillRows.map(([key, label]) => (
+            <CsvField
+              key={key}
+              label={label}
+              target={editTargetKey('skills', key)}
+              values={doc.skills[key]}
+              onChange={(next) => patch({ skills: { ...doc.skills, [key]: next } })}
+              ai={aiFields.has(`skills.${key}`)}
+            />
+          ))}
         </div>
+      </Section>
 
-        {/* 목표 직무 */}
-        <div className="flex items-center gap-2 rounded-lg border border-accent/20 bg-accent/5 px-2.5 py-1.5">
-          <span className="shrink-0 text-[11px] font-medium text-accent">
-            {t('resume.field.targetRole')}
-          </span>
-          <EditableText
-            value={doc.targetRole}
-            onChange={(v) => patch({ targetRole: v })}
-            placeholder={t('resume.targetRolePlaceholder')}
-            ariaLabel={t('resume.field.targetRole')}
-            className="text-[12px]"
-            ai={aiFields.has('targetRole')}
-          />
-          {aiFields.has('targetRole') && <AiBadge compact />}
-        </div>
-
-        {/* 학력 */}
-        <Section
-          title={t('resume.section.education')}
-          onAdd={() => upsertItem('education', { school: '' })}
-          addLabel={t('resume.addEntry')}
+      {/* 미완성 안내. 이력서가 완전히 비었으면 칸 전부가 주황 칩으로 떠 경고처럼 보이므로 접은 채로 시작합니다 */}
+      {completeness.missing.length > 0 && (
+        <details
+          className="group rounded-lg border border-surface-border bg-surface/40 p-2.5"
+          open={!isEmptyResume(doc)}
         >
-          {doc.education.map((e) => (
-            <EntryCard
-              key={e.id}
-              onRemove={() => removeItem('education', e.id)}
-              removeLabel={t('resume.removeEntry')}
-              ai={aiEntry('education', e.id)}
-            >
-              <EditableText
-                value={e.school}
-                onChange={(v) => upsertItem('education', { id: e.id, school: v })}
-                ai={aiAt('education', e.id, 'school')}
-                placeholder={t('resume.field.school')}
-                ariaLabel={t('resume.field.school')}
-                className={`${aiEntry('education', e.id) ? 'pr-14' : 'pr-6'} text-[13px] font-semibold`}
-              />
-              <div className="grid grid-cols-2 gap-x-2 text-[12px] text-text-secondary">
-                <EditableText
-                  value={e.degree}
-                  onChange={(v) => upsertItem('education', { id: e.id, degree: v })}
-                  ai={aiAt('education', e.id, 'degree')}
-                  placeholder={t('resume.field.degree')}
-                  ariaLabel={t('resume.field.degree')}
-                  className="text-[12px]"
-                />
-                <EditableText
-                  value={e.major}
-                  onChange={(v) => upsertItem('education', { id: e.id, major: v })}
-                  ai={aiAt('education', e.id, 'major')}
-                  placeholder={t('resume.field.major')}
-                  ariaLabel={t('resume.field.major')}
-                  className="text-[12px]"
-                />
-                <EditableText
-                  value={e.startDate}
-                  onChange={(v) => upsertItem('education', { id: e.id, startDate: v })}
-                  ai={aiAt('education', e.id, 'startDate')}
-                  placeholder={t('resume.field.startDate')}
-                  ariaLabel={t('resume.field.startDate')}
-                  className="text-[12px]"
-                />
-                <EditableText
-                  value={e.endDate}
-                  onChange={(v) => upsertItem('education', { id: e.id, endDate: v })}
-                  ai={aiAt('education', e.id, 'endDate')}
-                  placeholder={t('resume.field.endDate')}
-                  ariaLabel={t('resume.field.endDate')}
-                  className="text-[12px]"
-                />
-                <EditableText
-                  value={e.gpa}
-                  onChange={(v) => upsertItem('education', { id: e.id, gpa: v })}
-                  ai={aiAt('education', e.id, 'gpa')}
-                  placeholder="GPA"
-                  ariaLabel="GPA"
-                  className="text-[12px]"
-                />
-              </div>
-            </EntryCard>
-          ))}
-        </Section>
-
-        {/* 경력 */}
-        <Section
-          title={t('resume.section.experience')}
-          onAdd={() => upsertItem('experience', { company: '' })}
-          addLabel={t('resume.addEntry')}
-        >
-          {doc.experience.map((x) => (
-            <EntryCard
-              key={x.id}
-              onRemove={() => removeItem('experience', x.id)}
-              removeLabel={t('resume.removeEntry')}
-              ai={aiEntry('experience', x.id)}
-            >
-              <EditableText
-                value={x.title}
-                onChange={(v) => upsertItem('experience', { id: x.id, title: v })}
-                ai={aiAt('experience', x.id, 'title')}
-                placeholder={t('resume.field.title')}
-                ariaLabel={t('resume.field.title')}
-                className={`${aiEntry('experience', x.id) ? 'pr-14' : 'pr-6'} text-[13px] font-semibold`}
-              />
-              <div className="grid grid-cols-2 gap-x-2 text-[12px] text-text-secondary">
-                <EditableText
-                  value={x.company}
-                  onChange={(v) => upsertItem('experience', { id: x.id, company: v })}
-                  ai={aiAt('experience', x.id, 'company')}
-                  placeholder={t('resume.field.company')}
-                  ariaLabel={t('resume.field.company')}
-                  className="text-[12px]"
-                />
-                <EditableText
-                  value={x.location}
-                  onChange={(v) => upsertItem('experience', { id: x.id, location: v })}
-                  ai={aiAt('experience', x.id, 'location')}
-                  placeholder={t('resume.field.location')}
-                  ariaLabel={t('resume.field.location')}
-                  className="text-[12px]"
-                />
-                <EditableText
-                  value={x.startDate}
-                  onChange={(v) => upsertItem('experience', { id: x.id, startDate: v })}
-                  ai={aiAt('experience', x.id, 'startDate')}
-                  placeholder={t('resume.field.startDate')}
-                  ariaLabel={t('resume.field.startDate')}
-                  className="text-[12px]"
-                />
-                {/* 재직 중이면 값이 아니라 placeholder로 "현재"를 보여줍니다.
-                    값으로 넣으면 첫 타건에 번역된 단어가 endDate에 저장됐습니다. */}
-                <EditableText
-                  value={x.current ? '' : x.endDate}
-                  onChange={(v) => upsertItem('experience', { id: x.id, endDate: v, current: false })}
-                  ai={aiAt('experience', x.id, 'endDate')}
-                  placeholder={x.current ? t('resume.present') : t('resume.field.endDate')}
-                  ariaLabel={t('resume.field.endDate')}
-                  className="text-[12px]"
-                />
-              </div>
-              <BulletEditor
-                bullets={x.bullets}
-                onChange={(next) => upsertItem('experience', { id: x.id, bullets: next })}
-                label={t('resume.bullet')}
-                ai={aiAt('experience', x.id, 'bullets')}
-              />
-            </EntryCard>
-          ))}
-        </Section>
-
-        {/* 프로젝트 */}
-        <Section
-          title={t('resume.section.projects')}
-          onAdd={() => upsertItem('projects', { name: '' })}
-          addLabel={t('resume.addEntry')}
-        >
-          {doc.projects.map((p) => (
-            <EntryCard
-              key={p.id}
-              onRemove={() => removeItem('projects', p.id)}
-              removeLabel={t('resume.removeEntry')}
-              ai={aiEntry('projects', p.id)}
-            >
-              <EditableText
-                value={p.name}
-                onChange={(v) => upsertItem('projects', { id: p.id, name: v })}
-                ai={aiAt('projects', p.id, 'name')}
-                placeholder={t('resume.field.projectName')}
-                ariaLabel={t('resume.field.projectName')}
-                className={`${aiEntry('projects', p.id) ? 'pr-14' : 'pr-6'} text-[13px] font-semibold`}
-              />
-              <div className="grid grid-cols-2 gap-x-2 text-[12px] text-text-secondary">
-                <TechField
-                  values={p.tech}
-                  onChange={(next) => upsertItem('projects', { id: p.id, tech: next })}
-                  label={t('resume.field.tech')}
-                  ai={aiAt('projects', p.id, 'tech')}
-                />
-                <EditableText
-                  value={p.url}
-                  onChange={(v) => upsertItem('projects', { id: p.id, url: v })}
-                  ai={aiAt('projects', p.id, 'url')}
-                  placeholder="URL"
-                  ariaLabel="URL"
-                  className="text-[12px]"
-                />
-              </div>
-              <BulletEditor
-                bullets={p.bullets}
-                onChange={(next) => upsertItem('projects', { id: p.id, bullets: next })}
-                label={t('resume.bullet')}
-                ai={aiAt('projects', p.id, 'bullets')}
-              />
-            </EntryCard>
-          ))}
-        </Section>
-
-        {/* 스킬 */}
-        <Section
-          title={t('resume.section.skills')}
-          badge={hasAiUnder(aiFields, 'skills.') ? <AiBadge compact /> : null}
-        >
-          <div className="space-y-1">
-            {(
-              [
-                ['languages', t('resume.skills.languages')],
-                ['frameworks', t('resume.skills.frameworks')],
-                ['tools', t('resume.skills.tools')],
-              ] as const
-            ).map(([key, label]) => (
-              <CsvField
+          <summary className="flex cursor-pointer list-none items-center gap-1.5 text-[12px] font-medium text-text-secondary [&::-webkit-details-marker]:hidden">
+            <ChevronDown className="h-3 w-3 -rotate-90 transition-transform group-open:rotate-0" aria-hidden />
+            {t('resume.missingTitle')}
+            <span className="tabular-nums">({completeness.missing.length})</span>
+          </summary>
+          <div className="mt-1 flex flex-wrap gap-1">
+            {completeness.missing.map((key) => (
+              <span
                 key={key}
-                label={label}
-                values={doc.skills[key]}
-                onChange={(next) => patch({ skills: { ...doc.skills, [key]: next } })}
-                ai={aiFields.has(`skills.${key}`)}
-              />
+                className="rounded-full bg-orange-500/10 px-2 py-0.5 text-[12px] text-orange-400 light:text-orange-700"
+              >
+                {t(key)}
+              </span>
             ))}
           </div>
-        </Section>
-
-        {/* 미완성 안내 */}
-        {completeness.missing.length > 0 && (
-          <div className="rounded-lg border border-surface-border bg-surface/40 p-2.5">
-            <div className="mb-1 flex items-center gap-1.5 text-[11px] font-medium text-text-secondary">
-              <ChevronDown className="h-3 w-3" />
-              {t('resume.missingTitle')}
-            </div>
-            <div className="flex flex-wrap gap-1">
-              {completeness.missing.map((key) => (
-                <span
-                  key={key}
-                  className="rounded-full bg-orange-500/10 px-2 py-0.5 text-[10px] text-orange-400 light:text-orange-700"
-                >
-                  {t(key)}
-                </span>
-              ))}
-            </div>
-          </div>
-        )}
-      </div>
-
-      {/* ── 내보내기 ── */}
-      <div className="shrink-0 space-y-1.5 border-t border-surface-border p-3">
-        <div className="grid grid-cols-4 gap-1.5">
-          {EXPORT_BUTTONS.map(({ format, icon: Icon, label }) => (
-            <button
-              key={format}
-              onClick={() => handleExport(format)}
-              disabled={busy !== null || !completeness.isExportable}
-              title={!completeness.isExportable ? t('resume.exportBlocked') : label}
-              className="inline-flex items-center justify-center gap-1 rounded-lg border border-surface-border bg-surface-elevated px-2 py-1.5 text-[11px] font-medium transition-colors hover:border-accent/40 hover:text-accent disabled:cursor-not-allowed disabled:opacity-35"
-            >
-              {busy === format ? (
-                <Loader2 className="h-3 w-3 animate-spin" />
-              ) : (
-                <Icon className="h-3 w-3" />
-              )}
-              {label}
-            </button>
-          ))}
-        </div>
-
-        {/* 이력서 삭제 —
-            이력서는 브라우저 localStorage에 남습니다. 공용 PC에서 쓰는 사용자가
-            자기 PII를 지울 수단이 반드시 있어야 합니다. */}
-        <button
-          onClick={() => {
-            if (window.confirm(t('resume.clearConfirm'))) reset();
-          }}
-          className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-transparent px-2 py-1.5 text-[11px] text-text-secondary/60 transition-colors hover:border-red-500/30 hover:text-red-400 light:hover:text-red-600"
-        >
-          <Trash className="h-3 w-3" />
-          {t('resume.clear')}
-        </button>
-      </div>
+        </details>
+      )}
     </div>
   );
 }

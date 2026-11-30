@@ -53,6 +53,44 @@ export function addChatUsage(tally: UsageTally, raw: unknown): void {
   tally.reasoningTokens += count(u.completion_tokens_details?.reasoning_tokens);
 }
 
+interface AnthropicUsagePart {
+  type?: unknown;
+  input_tokens?: unknown;
+  cache_read_input_tokens?: unknown;
+  cache_creation_input_tokens?: unknown;
+  output_tokens?: unknown;
+}
+
+/**
+ * Anthropic Messages 응답의 `usage` 를 Chat Completions 와 같은 뜻으로 더합니다.
+ * Anthropic 의 `input_tokens` 는 캐시에서 읽거나 캐시에 쓴 토큰을 빼고 세므로, OpenAI 의
+ * `prompt_tokens`(캐시 포함 전체)와 맞추려고 셋을 더하고 캐시에서 읽은 것만 따로 둡니다.
+ * 서버 쪽 폴백이 돈 응답은 위쪽 `usage` 가 마지막 시도만 담고 `usage.iterations` 가 시도마다의
+ * 정본이라(claude-api 스킬 문서), iterations 에 `message` · `fallback_message` 가 있으면 그것을 더합니다.
+ * 추론 토큰은 `output_tokens_details.thinking_tokens` 입니다(output_tokens 안에 이미 들어 있음).
+ * 응답을 받은 요청이면 usage 가 없어도 요청 수는 셉니다.
+ */
+export function addAnthropicUsage(tally: UsageTally, raw: unknown): void {
+  tally.requests += 1;
+  if (!raw || typeof raw !== 'object') return;
+  const u = raw as AnthropicUsagePart & {
+    iterations?: unknown;
+    output_tokens_details?: { thinking_tokens?: unknown } | null;
+  };
+  const attempts = Array.isArray(u.iterations)
+    ? (u.iterations as AnthropicUsagePart[]).filter(
+        (it) => !!it && typeof it === 'object' && (it.type === 'message' || it.type === 'fallback_message'),
+      )
+    : [];
+  for (const part of attempts.length > 0 ? attempts : [u]) {
+    const cacheRead = count(part.cache_read_input_tokens);
+    tally.inputTokens += count(part.input_tokens) + cacheRead + count(part.cache_creation_input_tokens);
+    tally.cachedInputTokens += cacheRead;
+    tally.outputTokens += count(part.output_tokens);
+  }
+  tally.reasoningTokens += count(u.output_tokens_details?.thinking_tokens);
+}
+
 /** Agents SDK `Usage` 의 필요한 부분. 세부 항목은 요청마다 하나씩 쌓인 배열입니다 */
 export interface AgentUsageLike {
   requests?: number;
@@ -94,6 +132,8 @@ export function toRunUsage(agent: UsageTally, tools: UsageTally, webSearches: nu
 export interface UsageLogFields {
   session: string;
   outcome: 'done' | 'error' | 'aborted' | 'search_limit' | 'timeout';
+  /** 안내형 작업의 종류(`import_resume` 등). 자유 채팅이면 비우고 줄에는 `task=chat` 으로 남습니다 */
+  task?: string;
   provider: string;
   model: string;
   keySource: string;
@@ -115,6 +155,7 @@ export function usageLogLine(f: UsageLogFields): string {
     '[usage]',
     `session=${token(f.session)}`,
     `outcome=${f.outcome}`,
+    `task=${token(f.task || 'chat', 24)}`,
     `provider=${token(f.provider, 16)}`,
     `model=${token(f.model)}`,
     `key=${token(f.keySource, 16)}`,

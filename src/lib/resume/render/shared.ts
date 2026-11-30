@@ -193,6 +193,36 @@ export function formatEducationDate(start: string, end: string, now = new Date()
   return normalized;
 }
 
+/* ────────────────────────────────────────────
+   파일 이름
+   ────────────────────────────────────────────
+ * 채용 담당자가 파일명만 보고 지원자를 알아볼 수 있어야 하고, 공백 · 특수문자는 일부 ATS 업로드에서
+ * 문제를 일으킵니다. 인쇄 문서(`print-jake.ts`)의 <title> 도 이 값이라 Chrome 이 PDF 파일 이름으로 씁니다.
+ * (옛 `print-html.ts` 에 있던 것을 2026-11-30 Jake 판으로 PDF 를 바꾸며 여기로 옮김) */
+
+/**
+ * 파일명에 쓸 수 있게 정리한다.
+ *
+ * 예전에는 `[^\w\s-]`로 걸렀는데 `\w`는 **ASCII 전용**이라 한글이 통째로
+ * 지워졌습니다. "박지우"는 빈 문자열이 되어 `_Resume_SWE.pdf`가 만들어졌고,
+ * **채용 담당자는 지원자 이름이 없는 파일을 받았습니다.**
+ * 유니코드 문자·숫자를 보존하고, 경로 구분자 등 위험한 문자만 제거합니다.
+ */
+function fileSafe(text: string): string {
+  return text
+    .replace(/[/\\:*?"<>|]/g, '') // 파일 시스템 예약 문자
+    .replace(/[^\p{L}\p{N}\s_-]/gu, '') // 그 외 기호 제거, 문자·숫자는 언어 무관 보존
+    .trim()
+    .replace(/\s+/g, '_');
+}
+
+export function resumeFileName(doc: ResumeDocument, ext: string): string {
+  // 정리 후 비면 'Resume'로 되돌립니다. 이름 없는 파일명이 나오지 않도록.
+  const base = fileSafe(doc.basics.name) || 'Resume';
+  const role = doc.targetRole ? '_' + fileSafe(doc.targetRole) : '';
+  return `${base}_Resume${role}.${ext}`.replace(/_{2,}/g, '_');
+}
+
 /** 섹션 헤더 표기 — ATS 파서가 인식하는 표준 영문 명칭만 사용합니다. */
 export const SECTION_HEADINGS: Record<SectionKey, string> = {
   summary: 'Summary',

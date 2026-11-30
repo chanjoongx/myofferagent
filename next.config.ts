@@ -46,7 +46,10 @@ const CSP = [
   "frame-src 'self'",
   "object-src 'none'",
   "base-uri 'self'",
-  "form-action 'self'",
+  /* 폼을 보내는 곳은 이 앱과 Overleaf 한 곳뿐입니다. "Overleaf 에서 열기" 가 이력서의 LaTeX 소스를
+   * 새 탭의 Overleaf 로 POST 합니다(`lib/resume/render/overleaf.ts`, 사용자가 누른 단추에서만).
+   * 받는 쪽이 사용자 자신의 Overleaf 계정이라 공격자가 고를 수 있는 유출처가 아닙니다. */
+  "form-action 'self' https://www.overleaf.com",
   "frame-ancestors 'none'",
 ].join('; ');
 

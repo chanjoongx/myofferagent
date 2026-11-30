@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Usage } from '@openai/agents';
-import { addChatUsage, emptyTally, fromAgentUsage, toRunUsage, usageLogLine } from './usage';
+import { addAnthropicUsage, addChatUsage, emptyTally, fromAgentUsage, toRunUsage, usageLogLine } from './usage';
 
 describe('usage: 도구 직접 호출(Chat Completions)', () => {
   it('prompt · completion · 캐시 · 추론 토큰을 더하고 요청을 센다', () => {
@@ -85,9 +85,41 @@ describe('usage: 합계와 로그 한 줄', () => {
     });
     expect(line).not.toMatch(/[\r\n]/);
     expect(line).toBe(
-      '[usage] session=sess_1_forged_line outcome=done provider=openai model=gpt-5.5 key=user ' +
+      '[usage] session=sess_1_forged_line outcome=done task=chat provider=openai model=gpt-5.5 key=user ' +
         'requests=4 agent_requests=3 tool_requests=1 input=10500 cached=4000 output=900 ' +
         'reasoning=300 web_search=2 ms=4321',
     );
+  });
+
+  it('작업 요청은 task 에 종류가 남고, 본문은 들어가지 않는다', () => {
+    const line = usageLogLine({
+      session: 's',
+      outcome: 'error',
+      task: 'cover_letter',
+      provider: 'openai',
+      model: 'gpt-5.5',
+      keySource: 'operator',
+      agent: emptyTally(),
+      tools,
+      webSearches: 0,
+      ms: 10,
+    });
+    expect(line).toContain(' task=cover_letter ');
+    expect(line).toContain(' outcome=error ');
+  });
+});
+
+describe('usage: Anthropic Messages', () => {
+  it('본문 없이 끝났거나 usage 가 이상해도 요청은 세고 이상한 값은 0 으로 본다', () => {
+    const t = emptyTally();
+    addAnthropicUsage(t, undefined);
+    addAnthropicUsage(t, { input_tokens: -5, output_tokens: 'x', cache_read_input_tokens: null });
+    expect(t).toEqual({ requests: 2, inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, reasoningTokens: 0 });
+  });
+
+  it('iterations 에 시도가 없으면(압축 항목만) 위쪽 usage 를 쓴다', () => {
+    const t = emptyTally();
+    addAnthropicUsage(t, { input_tokens: 9, output_tokens: 4, iterations: [{ type: 'compaction', input_tokens: 999, output_tokens: 999 }] });
+    expect(t).toMatchObject({ inputTokens: 9, outputTokens: 4 });
   });
 });

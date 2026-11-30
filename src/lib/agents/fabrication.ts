@@ -32,9 +32,15 @@ export function hasFabricatedNumber(
   context: string,
   rewritten: string,
 ): boolean {
-  const allowed = new Set([...numbersIn(original), ...numbersIn(context)]);
-  for (const n of numbersIn(rewritten)) {
-    if (!allowed.has(n)) return true;
-  }
-  return false;
+  return unsupportedNumbers(rewritten, [original, context]).length > 0;
+}
+
+/**
+ * `text` 에 있는데 `sources` 어디에도 없는 수 토큰 목록(정규화한 모양, 중복 없음).
+ * 커버레터처럼 통째로 되돌릴 수 없는 긴 글은 버리는 대신 이 목록을 경고로 보여 줍니다.
+ */
+export function unsupportedNumbers(text: string, sources: readonly string[]): string[] {
+  const allowed = new Set<string>();
+  for (const s of sources) for (const n of numbersIn(s)) allowed.add(n);
+  return [...numbersIn(text)].filter((n) => !allowed.has(n));
 }

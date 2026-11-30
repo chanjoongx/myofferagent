@@ -1,13 +1,13 @@
 import { describe, it, expect } from 'vitest';
 import { coerceResume, emptyResume, upsertListItem } from '../schema';
 import { toMarkdown, toPlainText } from './markdown';
-import { toPrintHtml, resumeFileName } from './print-html';
 import {
   sectionOrder,
   formatDateRange,
   formatEducationDate,
   normalizeDate,
   displayUrl,
+  resumeFileName,
 } from './shared';
 
 const sample = coerceResume({
@@ -78,56 +78,6 @@ describe('toPlainText', () => {
     const text = toPlainText(sample);
     expect(text).toContain('TypeScript');
     expect(text).toContain('Reduced p95 API latency by 40%');
-  });
-});
-
-describe('toPrintHtml', () => {
-  it('사용자 입력을 이스케이프한다 — iframe srcdoc에 주입되므로 XSS 방어가 필수', () => {
-    const doc = upsertListItem(emptyResume(), 'projects', {
-      name: '<script>alert(1)</script>',
-      bullets: ['<img src=x onerror=alert(2)>'],
-    });
-    const html = toPrintHtml(doc);
-    expect(html).not.toContain('<script>alert');
-    expect(html).not.toContain('<img src=x');
-    expect(html).toContain('&lt;script&gt;');
-  });
-
-  it('javascript: URL을 링크로 만들지 않는다', () => {
-    const doc = upsertListItem(emptyResume(), 'projects', {
-      name: 'Evil',
-      url: 'javascript:alert(1)',
-    });
-    const html = toPrintHtml(doc);
-    expect(html).not.toContain('href="javascript:');
-  });
-
-  it('ATS 친화 구조를 유지한다 — 레이아웃 표·머리말 없음', () => {
-    const html = toPrintHtml(sample);
-    expect(html).not.toContain('<table');
-    expect(html).not.toContain('<header');
-    expect(html).not.toContain('<footer');
-    expect(html).toContain('<h2>Education</h2>');
-    expect(html).toContain('<h2>Experience</h2>');
-  });
-
-  it('용지 옵션을 반영한다', () => {
-    expect(toPrintHtml(sample, { paper: 'a4' })).toContain('size: a4');
-  });
-
-  it('여백은 @page가 아니라 body padding에 둔다 — Chrome이 URL·날짜 머리말을 끼워 넣지 않도록', () => {
-    const html = toPrintHtml(sample, { marginIn: 0.75 });
-    expect(html).toContain('margin: 0;');
-    expect(html).toContain('padding: 0.75in');
-  });
-
-  it('한글이 있으면 lang을 ko로 설정한다', () => {
-    expect(toPrintHtml(sample)).toContain('<html lang="en">');
-    const ko = coerceResume({
-      basics: { name: '김찬중', email: 'k@x.com' },
-      experience: [{ company: 'Acme', bullets: ['백엔드 API 응답 시간을 40% 단축'] }],
-    });
-    expect(toPrintHtml(ko)).toContain('<html lang="ko">');
   });
 });
 

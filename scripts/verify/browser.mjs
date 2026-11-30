@@ -38,6 +38,11 @@ page.on('console', (m) => {
 });
 page.on('pageerror', (e) => consoleErrors.push(`pageerror: ${e.message}`));
 page.on('request', (r) => requests.push(r.url()));
+/* 모델을 부르는 POST 는 끝까지 막습니다. 런처의 PDF 가져오기처럼 화면 조작이 곧 작업 실행인 버튼이 있어,
+ * 하네스가 잘못 눌러도 과금이 나가지 않게 합니다(상태 조회 GET 은 그대로 둡니다). */
+await page.route('**/api/agent', (route) =>
+  route.request().method() === 'POST' ? route.abort() : route.continue(),
+);
 
 /* ══════════ 1. 이력서 PDF 생성 (우리 인쇄 렌더러 → 실제 PDF) ══════════ */
 console.log('\n\x1b[1m═══ 1. 우리 렌더러로 PDF 생성 ═══\x1b[0m');
@@ -55,6 +60,11 @@ console.log('\n\x1b[1m═══ 2. /agent 로드 + CSP ═══\x1b[0m');
 await page.goto(`${BASE}/ko/agent`, { waitUntil: 'networkidle' });
 
 check('페이지 로드', await page.getByPlaceholder('메시지 입력').isVisible());
+// 기록이 비면 런처(할 일 네 가지)와 진행 레일 네 단계가 보입니다
+check('런처 표시 (할 일 4개)',
+  (await page.getByRole('heading', { name: '무엇부터 할까요?' }).isVisible()) &&
+    (await page.locator('main ol > li').count()) === 4);
+check('진행 레일 4단계', (await page.locator('nav[aria-label="진행 단계"] ol > li').count()) === 4);
 check('이력서 패널 렌더', await page.getByLabel('이름', { exact: true }).first().isVisible().catch(() => false));
 check('CSP 위반 없음', cspViolations.length === 0, cspViolations.slice(0, 2).join(' | '));
 
@@ -68,8 +78,8 @@ check('외부 CDN 요청 없음', cdnHits.length === 0, cdnHits.slice(0, 2).join
 /* ══════════ 4. PDF 업로드 → 텍스트 추출 ══════════ */
 console.log('\n\x1b[1m═══ 4. PDF 업로드 → 텍스트 추출 ═══\x1b[0m');
 
-// 파일 선택 (input[type=file]은 숨겨져 있으므로 직접 설정)
-await page.setInputFiles('input[type="file"]', `${DIR}/fixture-resume.pdf`);
+// 파일 선택 (입력창의 첨부 input 은 숨겨져 있으므로 직접 설정). 런처의 가져오기 input 은 곧바로 작업을 돌리므로 쓰지 않습니다
+await page.setInputFiles('input[name="attach-pdf"]', `${DIR}/fixture-resume.pdf`);
 
 // 첨부 칩이 뜨면 추출 성공
 const chip = page.locator('text=fixture-resume.pdf').first();
@@ -94,32 +104,67 @@ await page.waitForTimeout(600); // 디바운스 저장 대기
 const stored = await page.evaluate(() => localStorage.getItem('moa.resume.v1'));
 check('편집 내용이 localStorage에 저장됨', !!stored && stored.includes('박지우'));
 
-// 새로고침해도 살아남는가
+// 새로고침해도 살아남는가. 내용이 있는 이력서는 캔버스가 [미리보기] 탭으로 열리고 편집 칸은 [편집] 탭 안에 있습니다
 await page.reload({ waitUntil: 'networkidle' });
+const canvas = page.locator('#workspace-canvas');
+const previewTab = canvas.getByRole('tab', { name: '미리보기' });
+check('내용이 있으면 캔버스가 미리보기 탭으로 열림', (await previewTab.getAttribute('aria-selected')) === 'true');
 const afterReload = await page.getByLabel('이름', { exact: true }).first().inputValue();
 check('새로고침 후에도 유지', afterReload === '박지우', `"${afterReload}"`);
+await canvas.getByRole('tab', { name: '편집' }).click();
 
-// 내보내기는 이름+이메일+내용이 모두 있어야 활성화됩니다.
+// 내보내기는 이름+이메일+내용이 모두 있어야 됩니다(그 전에는 눌러도 까닭을 알리는 토스트만).
 await page.getByLabel('이메일', { exact: true }).first().fill('jiwoo@example.com');
 
-// 학력 항목을 추가 (섹션 헤더의 "추가" 버튼)
-await page.getByRole('button', { name: '추가' }).first().click();
+// 학력 항목을 추가 (캔버스 섹션 헤더의 "추가" 버튼. 검색 양식의 지역 추가와 섞이지 않게 캔버스 안에서 찾습니다)
+await canvas.getByRole('button', { name: '추가' }).first().click();
 await page.getByPlaceholder('학교').first().fill('Seoul National University');
 await page.waitForTimeout(600);
 
-const exportEnabled = await page.getByRole('button', { name: 'MD' }).isEnabled();
+// MD 는 [다른 형식] 묶음 안에 있습니다
+const otherFormats = canvas.getByRole('button', { name: '다른 형식' });
+const exportEnabled = (await otherFormats.isEnabled()) && (await otherFormats.getAttribute('aria-disabled')) === null;
 check('내용이 채워지면 내보내기가 활성화됨', exportEnabled);
 
 let downloaded = null;
 try {
+  await otherFormats.click();
   const [download] = await Promise.all([
     page.waitForEvent('download', { timeout: 15000 }),
-    page.getByRole('button', { name: 'MD' }).click(),
+    canvas.locator('[data-menu-item]', { hasText: 'Markdown' }).click(),
   ]);
   downloaded = download.suggestedFilename();
 } catch { /* 실패 */ }
 check('MD 내보내기 동작', !!downloaded, downloaded ?? 'no download');
 check('파일명에 한글 이름이 살아있음', !!downloaded && downloaded.includes('박지우'), downloaded ?? '');
+
+/* ══════════ 5b. 런처 행동 (모델 호출 없음) ══════════
+ * "직접 채우기" 는 AI 없이 되는 길이라 잠겨도 열려 있어야 하고, 누르면 캔버스가 [편집] 탭으로 바뀌며 이름 칸에
+ * 포커스가 가야 합니다(미리보기 탭에 있었어도).
+ * 검색 양식은 대화 상자라 Escape 로 닫히고 연 버튼으로 포커스가 돌아와야 합니다(입력 칸 안에서는 첫 Escape 가 칸을 벗어남). */
+console.log('\n\x1b[1m═══ 5b. 런처: 직접 채우기 · 검색 양식 ═══\x1b[0m');
+
+const launcher = page.locator('main');
+await previewTab.click();
+await launcher.getByRole('button', { name: '처음부터 만들기' }).click();
+await launcher.getByRole('button', { name: '직접 채우기' }).click();
+await page.waitForTimeout(200);
+const focusedLabel = await page.evaluate(() => document.activeElement?.getAttribute('aria-label') ?? '');
+check('직접 채우기: 캔버스 이름 칸에 포커스', focusedLabel === '이름', `"${focusedLabel}"`);
+
+const openSearch = launcher.getByRole('button', { name: '검색 조건 고르기' });
+await openSearch.click();
+const searchDialog = page.getByRole('dialog', { name: '공고 찾기' });
+const dialogShown = await searchDialog.isVisible().catch(() => false);
+const firstFocus = await page.evaluate(() => document.activeElement?.getAttribute('name') ?? '');
+await page.keyboard.press('Escape'); // 입력 칸에서 벗어남
+await page.keyboard.press('Escape'); // 양식 닫힘
+await page.waitForTimeout(200);
+const closed = (await searchDialog.count()) === 0;
+const backOnOpener = await openSearch.evaluate((el) => el === document.activeElement);
+check('검색 양식: 열면 직무 칸 포커스, Escape 로 닫히고 연 버튼으로 복귀',
+  dialogShown && firstFocus === 'role' && closed && backOnOpener,
+  `shown=${dialogShown} focus=${firstFocus} closed=${closed} back=${backOnOpener}`);
 
 /* ══════════ 6. 한국어 IME 조합 중 Enter ══════════
  * 조합을 확정하는 Enter(isComposing=true)가 메시지를 전송해 버리면
@@ -128,7 +173,8 @@ check('파일명에 한글 이름이 살아있음', !!downloaded && downloaded.i
 console.log('\n\x1b[1m═══ 6. IME 조합 Enter 가드 ═══\x1b[0m');
 
 const imeResult = await page.evaluate(async () => {
-  const ta = document.querySelector('textarea');
+  // 캔버스에도 여러 줄 칸(textarea)이 있어 입력창을 고지 연결로 집습니다(잠긴 이유가 붙으면 describedby 가 둘이라 낱말 일치)
+  const ta = document.querySelector('textarea[aria-describedby~="chat-ai-notice"]');
   if (!ta) return null;
   // 가드가 회귀해도 실제 API 호출(과금)이 나가지 않도록 막습니다.
   window.fetch = () => new Promise(() => {});

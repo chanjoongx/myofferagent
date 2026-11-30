@@ -10,6 +10,7 @@
 
 import type { AgentRequest, AgentResponse, AgentStreamEvent, StructuredData } from './types';
 import type { ResumeDocument } from './resume/schema';
+import { detectKeyProvider } from './key-shape';
 
 export interface StreamHandlers {
   /** 활성 에이전트 변경 (handoff 포함) */
@@ -108,13 +109,15 @@ export function setInviteCode(code: string | null): void {
 }
 
 /**
- * 방문자 자기 OpenAI 키. 서버(`API_KEY_SHAPE`)와 같은 모양 규칙입니다.
+ * 방문자 자기 키(OpenAI · Anthropic · Google). 서버와 같은 모양 규칙(`lib/key-shape.ts`)을 씁니다.
+ * 앞뒤 공백이 붙은 값은 받지 않습니다(입력 칸이 다듬어 넘기므로, 공백이 있으면 저장소가 손상된 값입니다).
  * 키는 이 탭의 sessionStorage 에만 둡니다. 탭을 닫으면 사라지고, 다른 탭이나 기기로 퍼지지 않습니다.
  */
 export function isApiKeyShape(key: string): boolean {
-  return /^sk-[A-Za-z0-9_-]{20,300}$/.test(key);
+  return key === key.trim() && detectKeyProvider(key) !== null;
 }
 
+/* 저장소 이름은 OpenAI 키만 받던 때 그대로 둡니다(바꾸면 열려 있던 탭의 키가 사라집니다) */
 const KEY_STORAGE_KEY = 'moa-openai-key';
 let keyInMemory: string | null = null;
 

@@ -26,7 +26,7 @@ export default function AiBadge({
     return (
       <span
         title={hint}
-        className={`inline-flex shrink-0 items-center rounded border border-surface-border px-1 text-[9px] font-semibold leading-[14px] text-text-secondary ${className}`}
+        className={`inline-flex shrink-0 items-center rounded border border-surface-border px-1 text-[11px] font-semibold uppercase leading-[14px] tracking-[0.04em] text-text-secondary ${className}`}
       >
         AI
         <span className="sr-only">: {hint}</span>
@@ -36,7 +36,7 @@ export default function AiBadge({
 
   return (
     <span
-      className={`inline-flex shrink-0 items-center rounded border border-surface-border px-1.5 text-[10px] font-medium leading-4 text-text-secondary ${className}`}
+      className={`inline-flex shrink-0 items-center rounded border border-surface-border px-1.5 text-[12px] font-medium leading-5 text-text-secondary ${className}`}
     >
       {t(kind === "generated" ? "ai.generated" : "ai.assisted")}
     </span>

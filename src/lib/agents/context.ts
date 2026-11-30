@@ -20,7 +20,16 @@
  */
 
 import type { Locale } from '@/lib/i18n';
-import type { ATSAnalysis, MatchAnalysis, JobSearchResult } from '@/lib/types';
+import type {
+  ATSAnalysis,
+  BulletSuggestions,
+  ChoicePrompt,
+  CoverLetter,
+  JobSearchResult,
+  MatchAnalysis,
+  ResolvedPosting,
+  StructuredData,
+} from '@/lib/types';
 import { emptyResume, type ResumeDocument } from '@/lib/resume/schema';
 import type { LlmConfig } from './llm-config';
 import { emptyTally, type UsageTally } from './usage';
@@ -37,6 +46,12 @@ export interface AppContext {
    * 비어 있으면 도구가 환경(운영자 설정)에서 읽습니다(단위 테스트).
    */
   llm?: LlmConfig;
+
+  /**
+   * 사용자가 이 대화에 직접 적은 주소. `fetch_posting` 은 여기 있는 주소만 읽습니다
+   * (모델이 고른 주소로 서버가 요청을 보내면 주소에 실린 내용이 밖으로 나갑니다, `postings/user-urls.ts`).
+   */
+  userUrls: readonly string[];
 
   /**
    * 요청 취소 신호.
@@ -66,7 +81,26 @@ export interface AppContext {
     ats: ATSAnalysis | null;
     jobs: JobSearchResult[] | null;
     match: MatchAnalysis | null;
+    /** 주소에서 읽어 온 공고(fetch_posting · 직행 작업). 화면이 본문을 들고 있다가 다음 작업에 되돌려 보냅니다 */
+    posting: ResolvedPosting | null;
+    bullets: BulletSuggestions | null;
+    coverLetter: CoverLetter | null;
+    /** `offer_choices` 로 낸 보기. 한 실행에서 여러 번 부르면 마지막 것만 남습니다 */
+    choices: ChoicePrompt | null;
   };
+}
+
+/** 이번 실행에서 도구 · 파이프라인이 만든 카드를 모두 모은다(done · 오류 경로 공용) */
+export function collectStructured(ctx: AppContext): StructuredData[] {
+  const e = ctx.emitted;
+  const out: StructuredData[] = [];
+  if (e.jobs) out.push({ type: 'job_results', data: e.jobs });
+  if (e.posting) out.push({ type: 'posting', data: e.posting });
+  if (e.match) out.push({ type: 'match_analysis', data: e.match });
+  if (e.ats) out.push({ type: 'ats_analysis', data: e.ats });
+  if (e.bullets) out.push({ type: 'bullet_suggestions', data: e.bullets });
+  if (e.coverLetter) out.push({ type: 'cover_letter', data: e.coverLetter });
+  return out;
 }
 
 export function createContext(init: {
@@ -74,15 +108,17 @@ export function createContext(init: {
   locale?: Locale;
   signal?: AbortSignal;
   llm?: LlmConfig;
+  userUrls?: readonly string[];
 }): AppContext {
   return {
     resume: init.resume ?? emptyResume(),
     locale: init.locale ?? 'en',
     signal: init.signal,
     llm: init.llm,
+    userUrls: init.userUrls ?? [],
     toolUsage: emptyTally(),
     resumeTouched: false,
-    emitted: { ats: null, jobs: null, match: null },
+    emitted: { ats: null, jobs: null, match: null, posting: null, bullets: null, coverLetter: null, choices: null },
   };
 }
 

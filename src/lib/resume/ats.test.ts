@@ -330,6 +330,45 @@ describe('combineScores', () => {
   });
 });
 
+/* 영어 화면(/agent)에는 규칙 점검 문구도 영어로 갑니다. 점수는 언어와 무관해야 합니다 */
+describe('규칙 문구의 언어', () => {
+  const doc = coerceResume({
+    basics: { name: '', email: 'bad' },
+    experience: [{ company: 'Acme', title: 'Intern', bullets: ['I built my own compiler for the class project work'] }],
+  });
+  const llm = {
+    keywordOptimization: { score: 5, matched: [], missing: ['Kubernetes'] },
+    grammar: { score: 9, errors: [] },
+  };
+
+  it('기본은 한국어, en 이면 영어, 점수는 같다', () => {
+    const ko = scoreRules(doc);
+    const en = scoreRules(doc, 'en');
+    expect(ko.formatCompatibility.issues.join(' ')).toMatch(/[가-힣]/);
+    expect(en.formatCompatibility.issues).toContain('No name. An ATS cannot identify the applicant');
+    expect(en.formatCompatibility.issues.join(' ')).not.toMatch(/[가-힣]/);
+    expect(en.readability.issues.join(' ')).toContain('first-person');
+    expect(en.formatCompatibility.score).toBe(ko.formatCompatibility.score);
+    expect(en.readability.score).toBe(ko.readability.score);
+  });
+
+  it('combineScores 의 강점 · 개선 과제도 같은 언어', () => {
+    const a = combineScores(scoreRules(doc, 'en'), llm, doc, 'en');
+    const text = [...a.topStrengths, ...a.criticalImprovements].join(' ');
+    expect(text).not.toMatch(/[가-힣]/);
+    expect(text).toContain('Kubernetes');
+    expect(a.overallScore).toBe(combineScores(scoreRules(doc), llm, doc).overallScore);
+  });
+
+  it('문구에 줄표가 없다', () => {
+    for (const locale of ['ko', 'en'] as const) {
+      const r = scoreRules(doc, locale);
+      const all = JSON.stringify([r, combineScores(r, llm, doc, locale)]);
+      expect(all).not.toMatch(new RegExp('[' + String.fromCharCode(0x2013, 0x2014) + ']'));
+    }
+  });
+});
+
 describe('gradeOf', () => {
   it('점수를 등급으로 변환한다', () => {
     expect(gradeOf(95)).toBe('excellent');

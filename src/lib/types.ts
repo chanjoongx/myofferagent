@@ -29,6 +29,163 @@ export interface AgentRequest {
   inviteCode?: string;
   /** 방문자 자기 OpenAI 키(BYOK). 서버는 이 요청에만 쓰고 저장하거나 기록하지 않습니다 */
   apiKey?: string;
+  /**
+   * 안내형 작업. 화면의 버튼 · 양식이 무엇을 할지 명시해 보냅니다.
+   * 있으면 서버는 정규식 의도 감지와 Triage 를 건너뛰고 그 작업의 정해진 경로로 갑니다
+   * (대부분 에이전트 루프 없이 모델 호출 한두 번). 없으면 예전처럼 자유 채팅입니다.
+   * 작업 요청은 `messages` 가 비어도 됩니다.
+   */
+  task?: TaskRequest;
+}
+
+// ---------- 안내형 작업 ----------
+/**
+ * 자유 채팅은 사용자가 무엇을 치느냐에 따라 경로가 흔들립니다(의도 오판 · 불필요한 되묻기 ·
+ * 핸드오프 왕복). 작업은 입력이 구조화돼 있어 서버가 모델에게 길을 묻지 않습니다.
+ * 접근 판정 · 속도 제한 · 본문 상한 · 사용량 기록은 채팅과 같은 경로를 탑니다.
+ */
+export type LetterTone = 'concise' | 'warm' | 'formal';
+export type LetterLength = 'short' | 'standard';
+export type JobLevel = 'intern' | 'new_grad' | 'entry';
+export type WorkMode = 'any' | 'remote' | 'hybrid' | 'onsite';
+/** 불릿이 있는 리스트 섹션 */
+export type BulletSection = 'experience' | 'projects';
+
+/** 공고를 가리키는 입력. `text`(붙여넣은 본문)가 있으면 그것을 쓰고, 없으면 `url` 을 서버가 읽습니다 */
+export interface PostingInput {
+  url?: string;
+  text?: string;
+  company?: string;
+  role?: string;
+  /* 화면이 앞서 읽은 공고(posting 카드)를 본문과 함께 되돌려 보낼 때 싣는 값입니다. 서버는 같은
+   * 주소를 다시 읽지 않고, 날짜가 있으면 신선도를 그 자리에서 다시 계산합니다(없으면 unknown). */
+  location?: string;
+  datePosted?: string;
+  validThrough?: string;
+}
+
+export interface JobSearchFilters {
+  role: string;
+  level: JobLevel;
+  /** 비어 있으면 미국 전역 */
+  locations: string[];
+  workMode: WorkMode;
+  /** true 면 스폰서십 불가 공고를 빼고, 문구가 없는 공고는 표시합니다 */
+  needsSponsorship: boolean;
+  keywords?: string;
+}
+
+export type TaskRequest =
+  /** 올린 이력서 원문(`resumeText`)을 정본으로 구조화하고 이어서 ATS 점검까지 */
+  | { kind: 'import_resume' }
+  /** ATS 점검. `posting` 이 있으면 키워드 25점을 그 공고 기준으로 채점 */
+  | { kind: 'ats_check'; posting?: PostingInput }
+  /** 공고 검색. 에이전트 루프(Job Scout)로 가는 유일한 작업 */
+  | { kind: 'job_search'; filters: JobSearchFilters }
+  | { kind: 'match'; posting: PostingInput }
+  | { kind: 'cover_letter'; posting: PostingInput; tone: LetterTone; length: LetterLength }
+  /** 한 항목의 불릿마다 대안을 받아 사용자가 고릅니다 */
+  | { kind: 'improve_bullets'; section: BulletSection; id: string }
+  /** 거친 메모(한국어 가능)를 영어 불릿 초안으로 */
+  | { kind: 'draft_bullets'; section: BulletSection; id: string; notes: string };
+
+export type TaskKind = TaskRequest['kind'];
+
+/**
+ * 작업이 실패했을 때 `error` 이벤트의 message 로 오는 코드. 화면이 자기 언어로 바꿔 보여 줍니다.
+ * POSTING_BLOCKED_HOST · POSTING_UNREADABLE 은 "본문을 붙여 넣어 주세요" 로 이어집니다.
+ */
+export const TASK_ERROR_CODES = [
+  'TASK_INVALID',
+  'RESUME_REQUIRED',
+  'IMPORT_EMPTY',
+  'ENTRY_NOT_FOUND',
+  'POSTING_REQUIRED',
+  'POSTING_URL_INVALID',
+  'POSTING_BLOCKED_HOST',
+  'POSTING_UNREADABLE',
+] as const;
+export type TaskErrorCode = (typeof TASK_ERROR_CODES)[number];
+
+// ---------- 공고 ----------
+/** 본문을 어디서 얻었는가. 공급자 API(greenhouse · lever · ashby)와 JSON-LD 는 날짜가 구조화돼 옵니다 */
+export type PostingSource = 'pasted' | 'greenhouse' | 'lever' | 'ashby' | 'jsonld' | 'html';
+/** 게시일 · 마감일로 **코드가** 계산한 신선도. fresh 30일 이내 · aging 31~60일 · stale 60일 초과 · expired 마감 지남 */
+export type PostingFreshness = 'fresh' | 'aging' | 'stale' | 'expired' | 'unknown';
+
+/** 카드 머리에 보이는 공고 요약 (본문 제외) */
+export interface PostingSummary {
+  company: string;
+  title: string;
+  location: string;
+  /** 읽어 온 주소. 붙여넣은 본문이면 빈 문자열 */
+  url: string;
+  /** ISO 날짜(YYYY-MM-DD) 또는 빈 문자열 */
+  datePosted: string;
+  validThrough: string;
+  freshness: PostingFreshness;
+  source: PostingSource;
+}
+
+/**
+ * 서버가 읽어 정리한 공고. 화면이 들고 있다가 다음 작업(매칭 뒤 커버레터 등)에
+ * `PostingInput.text` 로 되돌려 보내, 같은 주소를 다시 읽지 않습니다.
+ */
+export interface ResolvedPosting extends PostingSummary {
+  /** 정리한 본문 평문 (최대 20,000자) */
+  text: string;
+}
+
+// ---------- 선택지 ----------
+/**
+ * 에이전트가 `offer_choices` 도구로 낸 보기. 입력창 위에 버튼으로 보이고,
+ * 고르면 그 라벨이 평범한 사용자 메시지로 갑니다. 타자 대신 고르게 해 입력의 변수를 줄입니다.
+ */
+export interface ChoicePrompt {
+  question: string;
+  /** 2~6개 */
+  options: Array<{ label: string; description?: string }>;
+  /** 여러 개 고를 수 있는가 */
+  multiple: boolean;
+  /** 보기 밖의 답을 직접 써도 되는가 */
+  allowOther: boolean;
+}
+
+// ---------- 불릿 대안 ----------
+/** 이력서 안의 불릿 한 줄 위치 */
+export interface BulletTarget {
+  section: BulletSection;
+  id: string;
+  index: number;
+}
+
+export interface BulletSuggestions {
+  /** improve: 있는 불릿의 대안 · draft: 메모에서 만든 새 불릿 */
+  mode: 'improve' | 'draft';
+  section: BulletSection;
+  id: string;
+  /** 카드 제목에 쓰는 항목 이름 ("Software Engineer Intern, Northwind Labs") */
+  entryLabel: string;
+  items: Array<{
+    /** draft 면 빈 문자열 */
+    original: string;
+    /** 날조 수치 검사를 통과한 대안만. 비어 있으면 원문 유지 */
+    options: Array<{ text: string; style: 'impact' | 'concise' | 'draft'; why: string }>;
+  }>;
+}
+
+// ---------- 커버레터 ----------
+export interface CoverLetter {
+  company: string;
+  role: string;
+  /** 평문 단락 (마크다운 없음) */
+  body: string;
+  tone: LetterTone;
+  length: LetterLength;
+  wordCount: number;
+  /** 이력서 · 공고 어디에도 없는데 편지에 들어간 수치. 비어 있어야 정상 */
+  warnings: string[];
+  posting?: PostingSummary;
 }
 
 // ---------- API 응답 (스트림 종료 시 'done' 이벤트로 전달) ----------
@@ -52,6 +209,8 @@ export interface AgentResponse {
   error?: string;             // 서버 에러 시 에러 메시지
   /** 이번 실행에서 쓴 토큰과 웹 검색 수. 말풍선 아래에 보이고, 같은 값이 서버 로그 한 줄로 남습니다 */
   usage?: RunUsage;
+  /** 에이전트가 이번 턴 끝에 낸 보기 (`offer_choices`). 다음 사용자 입력 전까지만 유효합니다 */
+  choices?: ChoicePrompt;
 }
 
 /**
@@ -109,6 +268,10 @@ export type StructuredData =
   | { type: 'ats_analysis'; data: ATSAnalysis }
   | { type: 'match_analysis'; data: MatchAnalysis }
   | { type: 'job_results'; data: JobSearchResult[] }
+  /** 서버가 주소에서 읽어 온 공고. 화면이 본문을 들고 있다가 다음 작업에 되돌려 보냅니다 */
+  | { type: 'posting'; data: ResolvedPosting }
+  | { type: 'bullet_suggestions'; data: BulletSuggestions }
+  | { type: 'cover_letter'; data: CoverLetter }
   | null;
 
 // ---------- ATS 분석 ----------
@@ -141,6 +304,8 @@ export interface ATSAnalysis {
   };
   topStrengths: string[];
   criticalImprovements: string[];
+  /** 키워드 25점을 무엇에 견줘 채점했는가. 없으면 목표 직무(예전 응답) */
+  target?: { kind: 'role'; role: string } | { kind: 'posting'; company: string; title: string };
 }
 
 // ---------- 매칭 분석 ----------
@@ -159,7 +324,17 @@ export interface MatchAnalysis {
     original: string;
     suggested: string;
     reason: string;
+    /**
+     * `original` 이 이력서의 어느 불릿인지. 서버가 코드로 찾아 넣고(`locateBullet`),
+     * 있으면 화면의 "적용" 버튼이 모델 호출 없이 그 줄을 바꿉니다.
+     */
+    target?: BulletTarget;
   }>;
+  /** 대화 언어로 쓴 2~3문장 요약 (직행 파이프라인) */
+  summary?: string;
+  company?: string;
+  role?: string;
+  posting?: PostingSummary;
 }
 
 // ---------- 채용공고 검색 결과 ----------
@@ -182,6 +357,11 @@ export interface JobSearchResult {
    * 신선도 판단용 — 출처에 없으면 빈 문자열이며 카드에 표시하지 않습니다.
    */
   postedDate?: string;
+  /**
+   * 서버가 카드로 내기 전에 링크를 직접 열어 본 결과. 닫힌 링크(404 · 410 · 마감 지남)는
+   * 카드에서 빠지므로 여기 오는 값은 둘뿐입니다. unverified 는 확인하지 못함(차단 · 시간 초과)입니다.
+   */
+  linkStatus?: 'live' | 'unverified';
 }
 
 // ---------- 파싱된 이력서 ----------

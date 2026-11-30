@@ -20,6 +20,18 @@ describe('redactSecrets', () => {
     expect(out).not.toContain('2095');
   });
 
+  it('masks Anthropic keys with the existing sk- rule', () => {
+    const out = redactSecrets('bad key sk-ant-api03-AbCdEf1234567890_xyz-QRSTuvwx done');
+    expect(out).toBe('bad key sk-ant*** done');
+    expect(out).not.toMatch(/api03|AbCdEf|QRSTuvwx/);
+  });
+
+  it('masks Google API keys, also inside a query string', () => {
+    const out = redactSecrets('API key not valid: AIzaSyD-abc_1234567890XYZabcdefghij0 and ?key=AIzaSyQQQQQQQQQQ&x=1');
+    expect(out).toBe('API key not valid: AIza*** and ?key=AIza***&x=1');
+    expect(out).not.toMatch(/SyD|QQQQ/);
+  });
+
   it('leaves ordinary text alone', () => {
     const text = 'The task-runner skipped 3 items; ask-me later.';
     expect(redactSecrets(text)).toBe(text);

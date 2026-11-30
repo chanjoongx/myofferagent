@@ -41,7 +41,7 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
 
   /* 주소만 바꾸고 화면은 다시 마운트하지 않습니다. Next 는 replaceState 를 usePathname 에
    * 이어 주므로(공식 문서의 언어 전환 예) 위 locale 이 바뀌어 글자만 다시 그려지고 스크롤 위치가
-   * 남습니다. 채팅은 ChatInterface 가 언어 변경을 보고 새 대화로 시작합니다(이력서는 그대로).
+   * 남습니다. 작업 공간은 useAgentSession 이 언어 변경을 보고 새 대화로 시작합니다(이력서는 그대로).
    * 새로고침하면 그 주소의 언어로 처음부터 그려집니다. */
   const setLocale = useCallback(
     (next: Locale) => {

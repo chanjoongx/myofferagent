@@ -35,6 +35,11 @@ function buildRunner(cfg: LlmConfig & { apiKey: string }): Runner {
 }
 
 export function getRunner(cfg: LlmConfig = getLlmConfig()): Runner {
+  /* 에이전트 루프는 OpenAI 호환 Responses API 위에서만 돕니다. Anthropic · Google 방문자 키는 route 가
+   * 모델 호출 전에 KEY_TASKS_ONLY 로 거절하므로 여기 오면 길이 잘못 이어진 것입니다(키는 넣지 않음). */
+  if (!cfg.agentLoop) {
+    throw new LlmConfigError(`에이전트 루프는 ${cfg.provider} 공급자 설정으로 돌리지 않습니다`);
+  }
   const { apiKey } = cfg;
   if (!apiKey) {
     throw new LlmConfigError(`${cfg.apiKeyEnv}가 설정되지 않았습니다`);

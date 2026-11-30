@@ -1,11 +1,11 @@
 "use client";
 
-import ChatInterface from "@/components/chat/ChatInterface";
+import Workspace from "@/components/workspace/Workspace";
 
 export default function AgentPage() {
   return (
     <div className="app-shell w-full">
-      <ChatInterface />
+      <Workspace />
     </div>
   );
 }

@@ -19,14 +19,26 @@
  *    (`none`은 400. minimal부터 받음)
  *  - 에이전트 루프는 기본 추론이 짧은 답에도 출력 토큰 약 770개를 써서 low로 낮춤.
  *
- * 방문자 키(BYOK, `lib/access.ts`)는 OpenAI 키만 받습니다. 그 요청은 운영자가 Meta 로 돌리고 있어도
- * OpenAI 기본값으로 가고, 운영자의 모델 · 추론 재정의는 같은 공급자일 때만 따라갑니다.
+ * 방문자 키(BYOK, `lib/access.ts`)는 OpenAI · Anthropic · Google 키를 받고, 키 모양으로 정한 공급자
+ * (`lib/key-shape.ts`)의 기본값으로 갑니다. 운영자가 Meta 로 돌리고 있어도 방문자 OpenAI 키는 OpenAI
+ * 기본값으로 가고, 운영자의 모델 · 추론 재정의는 같은 공급자일 때만 따라갑니다. 운영자 쪽
+ * `LLM_PROVIDER` 는 지금처럼 openai · meta 만 받습니다(운영자 키로 Claude · Gemini 를 돌리지 않습니다).
+ *
+ * Anthropic · Google 은 버튼 작업(모델 호출 1~2번)만 돕니다(`agentLoop: false`). 에이전트 루프는
+ * Responses API · 호스팅 웹 검색 · 서버에 남는 대화 사슬을 쓰므로 route 가 모델 호출 전에 거절합니다.
+ *  - anthropic: 공식 SDK 로 부릅니다(`anthropic-client.ts`). `rawReasoning` 을 `output_config.effort`
+ *    로 보냅니다(Opus 5.5 는 thinking 을 끌 수 없고 effort 가 유일한 조절, 기본 medium).
+ *  - google: Gemini API 의 OpenAI 호환 엔드포인트(공식 문서 기준 베타)를 Chat Completions 경로 그대로
+ *    탑니다. Gemini 4 는 추론을 끌 수 없어 `reasoning_effort` 를 low 로 보냅니다(Meta 때처럼 추론이
+ *    출력 상한을 먼저 쓰는 일을 줄이려는 값, 실제 호출로는 아직 확인하지 않음).
  *
  * `server-only`를 import하지 않습니다: 단위 테스트가 이 파일을 직접 읽습니다
  * (fabrication.ts와 같은 이유). 키 값은 이 모듈 밖으로 로그하지 않습니다.
  */
 
-export type LlmProvider = 'openai' | 'meta';
+import type { KeyProvider } from '@/lib/key-shape';
+
+export type LlmProvider = 'openai' | 'meta' | 'anthropic' | 'google';
 export type ReasoningEffort = 'minimal' | 'low' | 'medium' | 'high';
 
 export interface LlmConfig {
@@ -40,19 +52,27 @@ export interface LlmConfig {
   models: { standard: string; fast: string };
   /** 에이전트 루프 추론 강도. undefined면 보내지 않습니다(공급자 기본값). */
   agentReasoning?: ReasoningEffort;
-  /** 원시 Chat Completions 호출의 reasoning_effort. undefined면 보내지 않습니다. */
+  /**
+   * 원시 호출의 추론 강도. Chat Completions 는 `reasoning_effort`, Anthropic 은 `output_config.effort`
+   * 로 보냅니다. undefined면 보내지 않습니다.
+   */
   rawReasoning?: ReasoningEffort;
+  /** 에이전트 루프(자유 채팅 · 공고 검색)를 이 설정으로 돌릴 수 있는가. false 면 버튼 작업만 됩니다 */
+  agentLoop: boolean;
 }
 
-const DEFAULTS: Record<
-  LlmProvider,
-  Omit<LlmConfig, 'provider' | 'apiKey' | 'keySource' | 'models'> & { standard: string; fast: string }
-> = {
+type ProviderDefaults = Omit<LlmConfig, 'provider' | 'apiKey' | 'keySource' | 'models'> & {
+  standard: string;
+  fast: string;
+};
+
+const DEFAULTS: Record<LlmProvider, ProviderDefaults> = {
   openai: {
     baseURL: 'https://api.openai.com/v1',
     apiKeyEnv: 'OPENAI_API_KEY',
     standard: 'gpt-5.5',
     fast: 'gpt-5.4-mini',
+    agentLoop: true,
   },
   meta: {
     baseURL: 'https://api.meta.ai/v1',
@@ -61,6 +81,25 @@ const DEFAULTS: Record<
     fast: 'muse-spark-1.3',
     agentReasoning: 'low',
     rawReasoning: 'minimal',
+    agentLoop: true,
+  },
+  /* 방문자 키 전용. 주소를 명시해 두면 SDK 가 환경의 ANTHROPIC_BASE_URL 을 읽지 않습니다 */
+  anthropic: {
+    baseURL: 'https://api.anthropic.com',
+    apiKeyEnv: 'ANTHROPIC_API_KEY',
+    standard: 'claude-opus-5-5',
+    fast: 'claude-haiku-5-5',
+    rawReasoning: 'medium',
+    agentLoop: false,
+  },
+  /* 방문자 키 전용. 인증은 Chat Completions 경로와 같은 `Authorization: Bearer` 입니다 */
+  google: {
+    baseURL: 'https://generativelanguage.googleapis.com/v1beta/openai',
+    apiKeyEnv: 'GEMINI_API_KEY',
+    standard: 'gemini-4-hydrogen',
+    fast: 'gemini-3.8-flash',
+    rawReasoning: 'low',
+    agentLoop: false,
   },
 };
 
@@ -77,12 +116,19 @@ function currentEnv(): Env {
   return typeof process !== 'undefined' && process.env ? process.env : {};
 }
 
-export function getLlmConfig(env: Env = currentEnv(), userApiKey?: string): LlmConfig {
+/** 방문자 키와 그 키 모양으로 정한 공급자(`lib/access.ts` 의 승인에서 옵니다) */
+export interface UserKey {
+  apiKey: string;
+  provider: KeyProvider;
+}
+
+export function getLlmConfig(env: Env = currentEnv(), user?: UserKey): LlmConfig {
   const envProvider: LlmProvider = clean(env.LLM_PROVIDER)?.toLowerCase() === 'meta' ? 'meta' : 'openai';
-  const provider: LlmProvider = userApiKey ? 'openai' : envProvider;
+  const provider: LlmProvider = user ? user.provider : envProvider;
   const d = DEFAULTS[provider];
   const legacy = provider === 'openai';
-  /* 운영자의 모델 · 추론 재정의는 운영자가 고른 공급자 기준이라, 공급자가 같을 때만 씁니다 */
+  /* 운영자의 모델 · 추론 재정의는 운영자가 고른 공급자 기준이라, 공급자가 같을 때만 씁니다.
+   * 운영자 공급자는 openai · meta 뿐이라 방문자의 Anthropic · Google 키에는 넘어가지 않습니다. */
   const envApplies = provider === envProvider;
   const pick = (name: string) => (envApplies ? clean(env[name]) : undefined);
 
@@ -92,8 +138,8 @@ export function getLlmConfig(env: Env = currentEnv(), userApiKey?: string): LlmC
     provider,
     baseURL: d.baseURL,
     apiKeyEnv: d.apiKeyEnv,
-    apiKey: userApiKey ?? clean(env[d.apiKeyEnv]),
-    keySource: userApiKey ? 'user' : 'operator',
+    apiKey: user ? user.apiKey : clean(env[d.apiKeyEnv]),
+    keySource: user ? 'user' : 'operator',
     models: {
       standard:
         pick('LLM_MODEL_STANDARD') ?? (legacy ? pick('OPENAI_MODEL_STANDARD') : undefined) ?? d.standard,
@@ -101,5 +147,6 @@ export function getLlmConfig(env: Env = currentEnv(), userApiKey?: string): LlmC
     },
     agentReasoning: effort && EFFORTS.has(effort) ? effort : d.agentReasoning,
     rawReasoning: d.rawReasoning,
+    agentLoop: d.agentLoop,
   };
 }

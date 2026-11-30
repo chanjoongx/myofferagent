@@ -1,10 +1,13 @@
 import 'server-only';
+import { detectKeyProvider, type KeyProvider } from '@/lib/key-shape';
 
 /**
  * AI 사용 판정
  * ------------------------------------------------------------------
  * 모델 호출은 키 주인에게 과금됩니다. 운영자 키를 누가 쓸지는 AGENT_ACCESS 가 정하고,
- * 방문자가 자기 OpenAI 키를 보내면(BYOK) 운영자 비용이 없으므로 AGENT_ACCESS 와 상관없이 허용합니다.
+ * 방문자가 자기 키(OpenAI · Anthropic · Google)를 보내면(BYOK) 운영자 비용이 없으므로 AGENT_ACCESS 와
+ * 상관없이 허용합니다. 공급자는 키 모양으로 정하고(`lib/key-shape.ts`, 화면도 같은 규칙) 승인에 싣습니다.
+ * 그 공급자로 무엇을 돌릴 수 있는지(버튼 작업만인지)는 route 가 공급자 설정(`agentLoop`)으로 가릅니다.
  *
  *   AGENT_ACCESS=closed  (기본) 운영자 키 사용을 503 AGENT_CLOSED 로 거절
  *   AGENT_ACCESS=invite  본문의 inviteCode 가 AGENT_INVITE_CODE 와 같을 때만 운영자 키 사용
@@ -26,8 +29,6 @@ export type AgentAccess = 'closed' | 'invite' | 'open';
 const INVITE_SHAPE = /^[\x21-\x7E]{12,256}$/;
 /** 비교는 늘 이 길이 이상을 돕니다. 걸린 시간으로 설정된 코드의 길이를 알 수 없게 합니다. */
 const COMPARE_SPAN = 256;
-/** OpenAI API 키 모양: `sk-` 로 시작하고 영문 · 숫자 · `_` · `-` 만. 화면(agent-client.ts)도 같은 규칙입니다. */
-export const API_KEY_SHAPE = /^sk-[A-Za-z0-9_-]{20,300}$/;
 
 function env(name: string): string | undefined {
   return typeof process !== 'undefined' ? process.env?.[name] : undefined;
@@ -55,7 +56,7 @@ export function safeEqual(a: string, b: string): boolean {
 
 export type AccessDenial = 'AGENT_CLOSED' | 'INVITE_REQUIRED' | 'BYOK_DISABLED' | 'KEY_INVALID';
 
-export type AccessGrant = { keySource: 'operator' } | { keySource: 'user'; apiKey: string };
+export type AccessGrant = { keySource: 'operator' } | { keySource: 'user'; apiKey: string; provider: KeyProvider };
 
 export type AccessDecision = { ok: true; grant: AccessGrant } | { ok: false; denial: AccessDenial };
 
@@ -75,8 +76,9 @@ export function decideAccess(body: { apiKey?: unknown; inviteCode?: unknown }): 
   const userKey = typeof body.apiKey === 'string' ? body.apiKey.trim() : '';
   if (userKey) {
     if (!isByokEnabled()) return { ok: false, denial: 'BYOK_DISABLED' };
-    if (!API_KEY_SHAPE.test(userKey)) return { ok: false, denial: 'KEY_INVALID' };
-    return { ok: true, grant: { keySource: 'user', apiKey: userKey } };
+    const provider = detectKeyProvider(userKey);
+    if (!provider) return { ok: false, denial: 'KEY_INVALID' };
+    return { ok: true, grant: { keySource: 'user', apiKey: userKey, provider } };
   }
 
   const access = getAgentAccess();

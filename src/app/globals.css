@@ -251,6 +251,16 @@ html.light .custom-scrollbar::-webkit-scrollbar-thumb:hover {
   word-break: keep-all;
   overflow-wrap: break-word;
 }
+/* 앱 작업 공간(/agent)도 한글을 낱말 단위로 줄바꿈합니다(랜딩과 같은 값). 종이(.jake)는 LaTeX 결과와 줄 단위로 맞춘
+ * 미리보기라 기본값으로 되돌립니다. .jake 안의 칸별 overflow-wrap:anywhere 는 그쪽 규칙이 더 구체적이라 그대로 남습니다. */
+.workspace {
+  word-break: keep-all;
+  overflow-wrap: break-word;
+}
+.workspace .jake {
+  word-break: normal;
+  overflow-wrap: normal;
+}
 /* 랜딩에서 위아래로 끝까지 당겼을 때 라이트 배경이 비치지 않게 */
 body:has(.landing) {
   background: oklch(0.100 0.005 285.82);
@@ -378,6 +388,30 @@ body:has(.landing) {
   pointer-events: none;
   background: linear-gradient(118deg, transparent 38%, oklch(1 0 0 / 0.55) 48%, transparent 58%);
   mix-blend-mode: soft-light;
+}
+
+/* 작업 공간 캔버스의 미리보기 종이(`canvas/PreviewPane.tsx` · `PaperZoom.tsx`).
+ * 랜딩 히어로의 종이(.morph-paper)와 같은 계열: 어두운 책상 위에 옅은 accent 테와 깊은 그림자로 뜬 흰 종이.
+ * 종이 안 치수(jake-css.ts)는 건드리지 않고 바깥 틀에만 씁니다. 모서리를 크게 깎으면 종이 귀퉁이 글자가
+ * 잘려 보여 3px 만 둡니다. */
+.canvas-desk {
+  background: oklch(0.13 0.006 285.82);
+}
+html.light .canvas-desk {
+  background: oklch(0.925 0.004 285.82);
+}
+.canvas-paper {
+  border-radius: 3px;
+  box-shadow:
+    0 0 0 1px color-mix(in oklch, var(--color-accent) 24%, transparent),
+    0 0 40px -16px color-mix(in oklch, var(--color-accent) 45%, transparent),
+    0 30px 60px -32px oklch(0 0 0 / 0.95);
+}
+html.light .canvas-paper {
+  box-shadow:
+    0 0 0 1px oklch(0 0 0 / 0.07),
+    0 1px 2px oklch(0 0 0 / 0.06),
+    0 16px 36px -20px oklch(0 0 0 / 0.4);
 }
 
 /* 빈 칸 막대와 써지는 글자 */

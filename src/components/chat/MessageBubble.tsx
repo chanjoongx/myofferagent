@@ -3,7 +3,7 @@
 import { memo, useState, useCallback } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { Bot, ArrowRightLeft, Copy, Check } from "lucide-react";
+import { AlertTriangle, Bot, Copy, Check, Info } from "lucide-react";
 import { isSafeUrl } from "@/lib/url-utils";
 import { useLanguage } from "@/lib/i18n-context";
 import { aiAttrs } from "@/lib/ai-label";
@@ -22,6 +22,8 @@ interface MessageBubbleProps {
   aiGenerated?: boolean;
   /** 이 답에 쓴 토큰 · 웹 검색 수 (서버 done 이벤트) */
   usage?: RunUsage;
+  /** 시스템 줄이 오류인가 (경고 모양으로 그립니다) */
+  isError?: boolean;
 }
 
 /* ── react-markdown 커스텀 컴포넌트 (Tailwind 스타일링) ── */
@@ -156,6 +158,7 @@ function MessageBubble({
   streaming,
   aiGenerated,
   usage,
+  isError,
 }: MessageBubbleProps) {
   const { t, locale } = useLanguage();
   const [copied, setCopied] = useState(false);
@@ -181,12 +184,29 @@ function MessageBubble({
     });
   }, [content]);
 
-  /* System / agent-switch pill */
+  /* 오류: 안내 알약(회색)과 섞이지 않게 경고 아이콘 · 주황 테두리로 따로 그리고, 생길 때 읽어 줍니다(role="alert").
+   * 글자는 다크 orange-200 · 라이트 orange-900 이라 옅은 주황 바탕 위에서도 4.5:1 을 넘습니다 */
+  if (isError && (isSystem || role === "system")) {
+    return (
+      <div className="flex justify-center py-1.5">
+        <p
+          role="alert"
+          data-error-message
+          className="inline-flex max-w-[92%] items-start gap-2 rounded-xl border border-orange-500/40 bg-orange-500/10 px-4 py-2.5 text-[13px] leading-snug text-orange-200 light:border-orange-600/40 light:text-orange-900 sm:max-w-[80%]"
+        >
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
+          <span className="min-w-0">{content}</span>
+        </p>
+      </div>
+    );
+  }
+
+  /* System pill (버튼 작업만 되는 키 안내 등) */
   if (isSystem || role === "system") {
     return (
       <div className="flex justify-center py-1.5">
-        <span className="inline-flex items-center gap-1.5 rounded-full border border-surface-border bg-surface-elevated/60 px-4 py-1.5 text-[11px] text-text-secondary backdrop-blur">
-          <ArrowRightLeft className="h-3 w-3 text-accent/60" />
+        <span className="inline-flex items-center gap-1.5 rounded-full border border-surface-border bg-surface-elevated/60 px-4 py-1.5 text-[12px] text-text-secondary backdrop-blur">
+          <Info className="h-3 w-3 text-accent/60" aria-hidden />
           {content}
         </span>
       </div>
@@ -196,7 +216,8 @@ function MessageBubble({
   const isUser = role === "user";
   const time = formatTime(timestamp, locale);
   const markAi = !isUser && !!aiGenerated;
-  const usageText = markAi ? describeUsage(usage, t) : null;
+  /* 작업의 고정 안내 줄(모델 글이 아님)도 그 실행의 사용량은 보여 줍니다 */
+  const usageText = !isUser ? describeUsage(usage, t) : null;
 
   // 테이블 포함 메시지는 버블 너비를 확대하여 가독성 향상
   const hasTable = !isUser && content.includes("\n|") && content.includes("---|");
@@ -227,7 +248,7 @@ function MessageBubble({
           {/* Agent name badge */}
           {!isUser && agentName && (
             <div className="mb-2 inline-flex items-center gap-1 rounded-md bg-accent/10 px-2 py-0.5">
-              <span className="text-[11px] font-medium text-accent">{agentName}</span>
+              <span className="text-[12px] font-medium text-accent">{agentName}</span>
             </div>
           )}
 
@@ -253,13 +274,13 @@ function MessageBubble({
         {/* Footer: AI 표시 + timestamp + 사용량 + copy (클립보드 복사에는 표시를 붙이지 않습니다) */}
         <div className={`flex flex-wrap items-center gap-x-2 gap-y-0.5 px-1 ${isUser ? "justify-end" : "justify-start"}`}>
           {markAi && !streaming && (
-            <span className="text-[10px] text-text-secondary">{t("ai.generated")}</span>
+            <span className="text-[12px] text-text-secondary">{t("ai.generated")}</span>
           )}
           {time && (
-            <span className="text-[10px] text-text-secondary/70">{time}</span>
+            <span className="text-[12px] text-text-secondary">{time}</span>
           )}
           {usageText && !streaming && (
-            <span className="text-[10px] tabular-nums text-text-secondary/70" title={usageText.exact}>
+            <span className="text-[12px] tabular-nums text-text-secondary" title={usageText.exact}>
               <span className="sr-only">{t("usage.label")}: </span>
               {usageText.short}
             </span>
@@ -268,7 +289,7 @@ function MessageBubble({
           {!streaming && (
             <button
               onClick={handleCopy}
-              className="-my-1 rounded p-1.5 text-text-secondary/70 transition-opacity hover:text-text-secondary [@media(hover:hover)]:md:opacity-0 [@media(hover:hover)]:md:group-hover:opacity-100 [@media(hover:hover)]:md:focus-visible:opacity-100"
+              className="-my-1 rounded p-1.5 text-text-secondary transition-opacity hover:text-text-secondary [@media(hover:hover)]:md:opacity-0 [@media(hover:hover)]:md:group-hover:opacity-100 [@media(hover:hover)]:md:focus-visible:opacity-100"
               aria-label={t("chat.copyMessage")}
             >
               {copied ? (

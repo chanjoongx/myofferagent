@@ -136,9 +136,12 @@ curl -sS -D - -o /dev/null https://myofferagent.com/ | grep -i strict-transport
     첫 화면(안내 한 줄 + 자세히, [직접 채우기] 가 주 단추), 양식의 실행 단추를 바닥에 고정, 오류 말풍선과 [키 바꾸기],
     이름을 "적합도 분석" 으로 통일, 에이전트 전환 안내 줄을 없앰.
 - **진행 중**: 없음(미커밋 변경 · 배경 작업 · 띄워 둔 서버 없음).
-- **돌아오면 먼저**: 배포가 실제로 나갔는지 본다(빌드 실패는 조용하다). `/fonts/lm/lmroman10-regular.otf` 가 200 이면 새 버전이고
-  (이 배포 전에는 404), `/api/agent` 는 `{"access":"closed","byok":true}` 여야 한다. 프로덕션 무료 점검은 가짜 키
-  `probe-task.mjs` · `verify-a11y.mjs` · `flows.mjs` · `canvas.mjs` 에 주소만 프로덕션으로 준다.
+- **배포 확인**(2026-12-01 06:02): 푸시 약 3분 30초 뒤 `/fonts/lm/lmroman10-regular.otf` 가 200(배포 전 404), `/api/agent` 는
+  `{"access":"closed","byok":true}`. 프로덕션 무료 점검은 가짜 키 `probe-task.mjs` 16/16(Anthropic · Google 가짜 키가
+  `KEY_REJECTED` 까지 가고, 공고 주소를 줘도 본문이 돌아오지 않음) · `verify-a11y.mjs` 50/50 · `flows.mjs` 110/110 ·
+  `canvas.mjs` 54/54. a11y 는 처음에 막혔다: 운영자 키가 닫힌 프로덕션에서는 AI 가 필요한 단추가 잠기는데 하네스가 열린 상태를
+  가정했다. 하네스가 상태 조회를 열린 것으로 모의하게 고쳐 마무리 커밋으로 올렸다(제품 쪽 변경 없음). 다음 배포 때도 이 넷에
+  주소만 프로덕션으로 주면 된다(빌드 실패는 조용하니 글꼴 경로 같은 새 마커로 먼저 확인한다).
 - **다음 할 일** (순서는 CJ 가 정함):
   1. Phase 2 실제 호출 검증과 튜닝(승인 · 예산 필요): 위 "실제 호출로만 확인되는 것"(실제 Claude · Gemini 키 포함), 작업당 원가
      측정, `resumeState` 를 입력 쪽으로 옮겨 캐시 보존, strict structured outputs, `verify-checkmarks.mjs` 재작성(화면이

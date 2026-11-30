@@ -73,7 +73,9 @@ node scripts/verify/probe-task.mjs       http://127.0.0.1:8787 [공개 공고 �
 - 로컬 workerd 에서 전부 돌리려면 `.env.local` 에 `AGENT_ACCESS=open` 이 있어야 합니다
   (`wrangler dev` 가 `.env.local` 을 읽습니다). 없으면 기본값 closed 라 위처럼 건너뜁니다.
   `browser.mjs` 와 `verify-a11y.mjs` 는 모델을 부르지 않아 상태와 상관없이 돕니다
-  (2026-11-15 closed 서버에서 browser 16/16 확인).
+  (2026-11-15 closed 서버에서 browser 16/16 확인). `verify-a11y.mjs` 의 양식 · 캔버스 점검은 상태 조회
+  (`GET /api/agent`)를 열린 것으로 모의하고 POST 를 막습니다. 닫힌 서버에서는 AI 가 필요한 단추가 잠겨 양식을
+  열 수 없기 때문입니다(2026-12-01 닫힌 프로덕션에서 50/50 확인).
 - 하네스에서 fetch 를 쓴 뒤 `process.exit()` 를 부르지 않습니다. 이 컴퓨터의 Node 24.13
   (Windows)은 그때 libuv 단언(`UV_HANDLE_CLOSING`)으로 죽고 종료 코드가 127 이 되어
   `verify:local` 의 `&&` 사슬이 끊깁니다. `process.exitCode` 를 쓰세요.

@@ -270,6 +270,15 @@ const browser = await chromium.launch();
 /* ════════ 7. 작업 공간 대화 상자: 검색 양식 (데스크톱 패널 · 폰 시트) · 폰 레일 서랍 ════════
    양식은 데스크톱에서도 입력창 위에 뜨는 대화 상자라 포커스를 가둡니다. 열기만 하고 보내지 않으므로
    모델 호출은 없지만, 실수로 보내도 과금이 나가지 않게 POST 는 막아 둡니다. */
+/* POST 는 막고(과금 방지) 상태 조회는 열린 것으로 답합니다. 프로덕션은 운영자 키가 닫혀 있어 그대로 두면
+ * AI 가 필요한 단추(검색 조건 고르기 등)가 잠겨, 양식 점검이 서버의 접근 상태에 따라 갈립니다. */
+function mockAgent(page) {
+  return page.route('**/api/agent', (r) =>
+    r.request().method() === 'POST'
+      ? r.abort()
+      : r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ access: 'open', byok: true }) }),
+  );
+}
 async function dialogChecks(page, label) {
   const opener = page.locator('main').getByRole('button', { name: '검색 조건 고르기' });
   await opener.click();
@@ -307,7 +316,7 @@ for (const vp of [
   { label: '모바일', width: 390, height: 844 },
 ]) {
   const page = await browser.newPage({ locale: 'ko-KR', viewport: { width: vp.width, height: vp.height } });
-  await page.route('**/api/agent', (r) => (r.request().method() === 'POST' ? r.abort() : r.continue()));
+  await mockAgent(page);
   await page.goto(`${BASE}/ko/agent`, { waitUntil: 'networkidle' });
   await page.waitForTimeout(800);
   await dialogChecks(page, vp.label);
@@ -407,7 +416,7 @@ for (const theme of ['dark', 'light']) {
     { theme, doc: SEED },
   );
   const page = await ctx.newPage();
-  await page.route('**/api/agent', (r) => (r.request().method() === 'POST' ? r.abort() : r.continue()));
+  await mockAgent(page);
   await page.goto(`${BASE}/ko/agent`, { waitUntil: 'networkidle' });
   await page.waitForFunction(() => /%/.test(document.querySelector('#workspace-canvas [data-meter]')?.textContent || ''), null, { timeout: 15000 }).catch(() => {});
   await page.waitForTimeout(300);

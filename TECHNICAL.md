@@ -1293,9 +1293,13 @@ Session (`src/lib/session/`):
   textarea, the send and attach buttons, and every model-backed action are disabled and
   `AccessNotice` explains why (at the top of the launcher, or above the composer once
   the history has messages). With BYOK on it shows one key field (`name="api-key"`, a
-  password input, with links to the OpenAI, Anthropic, and Google key pages and to this
-  repository). Its body is one line (`access.byokShort`); billing, web search charges,
-  and the server not storing the key fold into a **Details** disclosure
+  password input, with links to the OpenAI, Anthropic, and Google key pages). Its body
+  (`access.byokShort`) says the key is stored only in the browser and that the server
+  passes it on to the issuing company without storing or logging it, followed in the
+  same paragraph by a link to this repository (`access.source`). The copy does not say
+  requests go "only" to that company, because every request carries the key through
+  this server. The tab scope of the stored key, billing, and web search charges fold
+  into a **Details** disclosure
   (`access.more`, `access.byokMore`), and a **Write your resume without a key** button
   (`access.manual`) replaces the old gray "you can still use it" line. As soon as a key is pasted, the line under the field says which company
   the key was read as and what it can run. Invite mode adds an invite-code field. A

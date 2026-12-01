@@ -18,6 +18,10 @@ const KEY_URLS: ReadonlyArray<readonly [KeyProvider, string]> = [
 
 const linkClass = "inline-flex min-h-6 items-center gap-1 underline-offset-2 hover:text-accent hover:underline";
 
+/** 본문 문장 바로 뒤에 붙는 저장소 링크. 문장 안에 있어서 색과 밑줄로 늘 링크로 보이게 둡니다 */
+const sourceLinkClass =
+  "inline-flex items-center gap-1 whitespace-nowrap font-medium text-accent underline underline-offset-2 hover:brightness-110 light:text-emerald-700";
+
 /**
  * 운영자 키로 AI 를 쓸 수 없을 때 입력창 위에 뜨는 안내.
  * 방문자 자기 키(BYOK)를 받으면 키 입력 칸을, 초대제면 초대 코드 칸을 보여 줍니다.
@@ -25,9 +29,10 @@ const linkClass = "inline-flex min-h-6 items-center gap-1 underline-offset-2 hov
  * (Anthropic · Google 키는 버튼 작업만 됩니다, `lib/key-shape.ts`).
  * 서버(`lib/access.ts`)가 최종 판정하므로 여기는 이유를 먼저 알려 주고 값을 받는 역할만 합니다.
  *
- * 키 없는 첫 화면의 맨 위라 짧게 둡니다(2026-12-01): 본문은 핵심 한 줄(키는 이 탭에만, 요청은 발급한 회사로만)이고
- * 과금 · 웹 검색 요금 · 서버가 저장하지 않음은 "자세히" 안에 접습니다. 키 없이 되는 길(직접 채우기)은 회색 글이 아니라
- * 누를 수 있는 단추로 둡니다.
+ * 키 없는 첫 화면의 맨 위라 짧게 둡니다(2026-12-01): 본문은 키가 어디에 있고 서버가 무엇을 하는지(브라우저에만 저장,
+ * 서버는 저장 · 기록 없이 발급한 회사로 전달만)와 바로 뒤의 저장소 링크이고, 탭 범위 · 과금 · 웹 검색 요금은 "자세히" 안에
+ * 접습니다. 키는 요청마다 서버를 거치므로 "발급한 회사로만 간다" 고 쓰지 않습니다. 키 없이 되는 길(직접 채우기)은 회색 글이
+ * 아니라 누를 수 있는 단추로 둡니다.
  */
 export default function AccessNotice({
   access,
@@ -80,6 +85,15 @@ export default function AccessNotice({
           </p>
           <p className="mt-0.5 text-xs leading-relaxed text-text-secondary">
             {byok ? t("access.byokShort") : t("access.stillWorks")}
+            {byok && (
+              <>
+                {" "}
+                <a href={GITHUB_URL} target="_blank" rel="noopener noreferrer" className={sourceLinkClass}>
+                  {t("access.source")}
+                  <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                </a>
+              </>
+            )}
           </p>
           {byok && (
             <details className="group mt-1 text-xs text-text-secondary">
@@ -130,10 +144,6 @@ export default function AccessNotice({
                   </a>
                 ))}
               </span>
-              <a href={GITHUB_URL} target="_blank" rel="noopener noreferrer" className={linkClass}>
-                {t("access.source")}
-                <ExternalLink className="h-3 w-3" aria-hidden="true" />
-              </a>
               {access === "invite" && !showInvite && (
                 <button
                   type="button"

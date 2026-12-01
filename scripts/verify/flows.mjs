@@ -431,8 +431,13 @@ console.log('\n\x1b[1m1. 런처 (AI 닫힘)\x1b[0m');
   /* 키 없는 첫인상 (2026-12-01): 본문 한 줄 + 접힌 자세히, 키 없이 되는 길이 단추로, 주 단추는 하나 */
   const notice = main.locator('section').filter({ has: page.locator('input[name="api-key"]') });
   const details = notice.locator('details');
-  check('1h 키 안내: 본문 한 줄 · 과금 설명은 "자세히" 안에 접힘',
-    (await notice.getByText(T('access.byokShort')).isVisible()) && (await details.count()) === 1 && !(await details.evaluate((d) => d.open)) && !(await notice.getByText(T('access.byokMore')).isVisible()));
+  /* 저장소 링크는 본문 문장과 같은 문단에 하나, 새 탭으로 엽니다 (2026-12-01 아래 줄에서 옮김) */
+  const sourceLink = notice.getByRole('link', { name: T('access.source') });
+  const sourceOk = (await sourceLink.count()) === 1 && (await sourceLink.evaluate(
+    (a, short) => a.href.startsWith('https://github.com/') && a.target === '_blank' && a.rel.includes('noopener') && (a.closest('p')?.textContent ?? '').includes(short),
+    T('access.byokShort')));
+  check('1h 키 안내: 본문과 바로 뒤 저장소 링크 · 과금 설명은 "자세히" 안에 접힘',
+    (await notice.getByText(T('access.byokShort')).isVisible()) && sourceOk && (await details.count()) === 1 && !(await details.evaluate((d) => d.open)) && !(await notice.getByText(T('access.byokMore')).isVisible()));
   await details.locator('summary').focus();
   await page.keyboard.press('Enter');
   check('1i "자세히" 는 키보드로 열림', (await details.evaluate((d) => d.open)) && (await notice.getByText(T('access.byokMore')).isVisible()));

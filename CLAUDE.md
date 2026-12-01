@@ -300,6 +300,10 @@ git push origin main
   - `AGENT_BYOK` (빈 값이면 방문자 키 받음 · off 면 거절)
   - `LLM_PROVIDER` (openai 기본 · meta) · `OPENAI_API_KEY` / `META_API_KEY`
   - 선택: `LLM_MODEL_STANDARD` · `LLM_MODEL_FAST` · `LLM_REASONING_EFFORT`
+  - **2026-12-01 현재 워커에 걸린 시크릿은 없다.** 하나 있던 `OPENAI_API_KEY` 를 CJ 가 대시보드에서 지웠다(닫혀 있어 쓰이지
+    않았고, 어느 계정의 키인지 확인할 수 없었다). `AGENT_ACCESS` · `META_API_KEY` 는 원래 없었다. 운영자 키를 다시 열려면 키와
+    `AGENT_ACCESS` 를 둘 다 넣는다. 키 없이 열면 요청이 모델 전에 500 설정 오류로 끝난다. 방문자 키 경로는 이 시크릿을 쓰지
+    않는다(삭제 뒤 프로덕션에서 가짜 키 `probe-task.mjs` 15/15).
   - 로컬(`.env.local`)에는 검증용으로 `AGENT_ACCESS=open` 을 둔다. `cf-build.mjs` 가 빌드 동안
     `.env*` 를 치우므로 프로덕션에 구워지지 않는다.
 - **바인딩**(`wrangler.toml`): `RATE_LIMITER`(20/60s) · `ASSETS` · `[observability]`(Workers Logs)
